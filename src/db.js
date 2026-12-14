@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS card_recovery_links (
 );
 CREATE INDEX IF NOT EXISTS card_recovery_card ON card_recovery_links(card_id);
 CREATE INDEX IF NOT EXISTS card_recovery_expiry ON card_recovery_links(expires_at);
+CREATE TABLE IF NOT EXISTS notification_scheduler (
+ id integer PRIMARY KEY CHECK (id=1), last_run_at text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaigns (
  id uuid PRIMARY KEY, title text NOT NULL, message text NOT NULL,
  mode text NOT NULL CHECK (mode IN ('now','once','daily','weekly')),

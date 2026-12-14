@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { demo, query, transaction } from './db.js';
 import { apple, google, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
-import { listCampaigns, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
+import { listCampaigns, recordAutomaticRun, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
 import { addCashier, changeStaffPassword, getStaff, listStaff, passwordMatches, resetStaffPassword, setStaffActive } from './staff.js';
 import { dniKey, minimumCents, validityDays, rewards, progress, publicCard, sealProfile } from './loyalty.js';
 
@@ -216,7 +216,9 @@ export default async function handler(req,res) {
       const cronSecret=process.env.CRON_SECRET || '';
       if (cronSecret.length<32 || !equal(req.headers.authorization || '', 'Bearer '+cronSecret)) fail(401,'Acceso inválido');
       if (!apple) return json(res,200,{processed:0});
-      return json(res,200,{processed:await runCampaigns()});
+      const processed=await runCampaigns();
+      await recordAutomaticRun();
+      return json(res,200,{processed});
     }
     if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google,demo});
     if (method==='POST' && path==='/api/recover') {

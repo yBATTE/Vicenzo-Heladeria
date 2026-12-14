@@ -6,9 +6,6 @@ const batchLimit=8;
 const intervals={daily:86400000,weekly:604800000};
 const retryDelay=300000;
 const leaseDuration=120000;
-const timestamp=new Intl.DateTimeFormat('es-AR',{
-  dateStyle:'short',timeStyle:'medium',timeZone:'America/Argentina/Buenos_Aires',
-});
 
 export async function saveCampaign({id=randomUUID(),title,message,mode,nextAt,user}) {
   await query(`INSERT INTO campaigns(id,title,message,mode,next_at,created_by)
@@ -17,7 +14,7 @@ export async function saveCampaign({id=randomUUID(),title,message,mode,nextAt,us
 }
 
 export async function listCampaigns() {
-  const [audience,campaigns,runs]=await Promise.all([
+  const [audience,campaigns,runs,scheduler]=await Promise.all([
     query(`SELECT count(*) AS total FROM cards c WHERE c.consent=true
       AND EXISTS (SELECT 1 FROM devices d WHERE d.card_id=c.id)`),
     query('SELECT * FROM campaigns ORDER BY created_at DESC LIMIT 50'),
@@ -31,9 +28,16 @@ export async function listCampaigns() {
       LEFT JOIN campaign_deliveries d ON d.run_id=r.id
       GROUP BY r.id,r.campaign_id,r.scheduled_at,c.title
       ORDER BY r.scheduled_at DESC LIMIT 40`),
+    query('SELECT last_run_at FROM notification_scheduler WHERE id=1'),
   ]);
   return {audience:Number(audience.rows[0].total),campaigns:campaigns.rows,runs:runs.rows,
-    cronConfigured:(process.env.CRON_SECRET || '').length>=32};
+    cronConfigured:(process.env.CRON_SECRET || '').length>=32,
+    lastAutomaticRun:scheduler.rows[0]?.last_run_at || null};
+}
+
+export async function recordAutomaticRun() {
+  await query(`INSERT INTO notification_scheduler (id,last_run_at) VALUES (1,$1)
+    ON CONFLICT(id) DO UPDATE SET last_run_at=excluded.last_run_at`,[new Date().toISOString()]);
 }
 
 export async function setCampaignPaused(id,paused) {
@@ -99,7 +103,7 @@ export async function runCampaigns({deliver=deliverCampaign,budget=18000,now=Dat
     await Promise.all(batch.map(async row=>{
       let state;
       try {
-        state=await deliver(row.card_id,`${row.title}: ${row.message} · ${timestamp.format(new Date(row.scheduled_at))}`);
+        state=await deliver(row.card_id,`${row.title}: ${row.message}`);
       } catch {
         state=row.attempts>=3 ? 'failed' : 'pending';
       }

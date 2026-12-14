@@ -363,7 +363,9 @@ async function loadCampaigns(message=''){
         <label id="campaign-datetime" hidden>Primer envío · hora argentina<input type="datetime-local" name="start" id="campaign-start" disabled></label>
         <button id="campaign-submit">Enviar ahora</button>
         </form>`:'<p>Configurá Apple Wallet para enviar campañas.</p>'}
-      ${data.cronConfigured?'':'<p class="notice">Para ejecutar programaciones automáticamente falta cargar CRON_SECRET y desplegar.</p>'}
+      <p class="notice">${data.lastAutomaticRun
+        ? 'Última revisión automática: '+date(data.lastAutomaticRun)+'.'
+        : data.cronConfigured?'Aún no pasó el programador automático.':'Para activar la programación automática, configurá CRON_SECRET y desplegá.'}</p>
       <output id="campaign-status" aria-live="polite"></output>
     </section>
     <section class="box stack">
