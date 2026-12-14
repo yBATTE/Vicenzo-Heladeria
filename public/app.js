@@ -390,6 +390,7 @@ async function loadStaff(temporary=null,message=''){
   if(!section) return;
   const {users}=await api('/admin/users');
   if(!section.isConnected) return;
+  const activeCount=users.filter(user=>user.active).length;
   section.innerHTML=`<div class="grid campaign-grid">
     <section class="box stack">
       <h2>Crear usuario de caja</h2>
@@ -403,7 +404,7 @@ async function loadStaff(temporary=null,message=''){
       <output id="staff-status" aria-live="polite"></output>
     </section>
     <section class="box stack">
-      <div><h2>Equipo de caja</h2><p>${active} activos · ${users.length-active} desactivados</p></div>
+      <div><h2>Equipo de caja</h2><p>${activeCount} activos · ${users.length-activeCount} desactivados</p></div>
       <div class="campaign-list">${users.length?users.map(user=>`<article>
         <strong>${e(user.name)}</strong><p>Usuario: ${e(user.username)}</p>
         <span>${user.active?'Activo':'Desactivado'}${user.must_change?(Date.parse(user.temp_until)<=Date.now()?' · Clave temporal vencida':' · Cambio de clave pendiente'):''}</span>
