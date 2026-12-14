@@ -139,7 +139,7 @@ export default async function handler(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff');
   try {
     const original = new URL(req.url,'http://localhost');
-    const rewritten = original.pathname==='/api/handler' && original.searchParams.get('_route');
+    const rewritten = ['/api/handler','/api/handler.js'].includes(original.pathname) && original.searchParams.get('_route');
     const url = rewritten ? new URL(rewritten,original) : original;
     if (rewritten) for (const [key,value] of original.searchParams) if (key!=='_route') url.searchParams.set(key,value);
     const path=url.pathname;

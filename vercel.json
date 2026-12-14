@@ -1,8 +1,13 @@
 {
-  "outputDirectory": "public",
-  "functions": {"api/handler.js": {"maxDuration": 30, "includeFiles": "node_modules/html5-qrcode/html5-qrcode.min.js"}},
-  "rewrites": [
-    {"source": "/api/:path*", "destination": "/api/handler?_route=/api/:path*"},
-    {"source": "/wallet/:path*", "destination": "/api/handler?_route=/wallet/:path*"}
+  "version": 2,
+  "builds": [
+    { "src": "public/**", "use": "@vercel/static" },
+    { "src": "api/handler.js", "use": "@vercel/node", "config": { "includeFiles": ["node_modules/html5-qrcode/html5-qrcode.min.js"] } }
+  ],
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/api/handler.js?_route=/api/$1" },
+    { "src": "/wallet/(.*)", "dest": "/api/handler.js?_route=/wallet/$1" },
+    { "src": "/", "dest": "/public/index.html" },
+    { "src": "/(app\\.js|style\\.css)", "dest": "/public/$1" }
   ]
 }

@@ -3,3 +3,5 @@ node_modules/
 .env.local
 .demo/
 .vercel/
+.env.*
+!.env.example
