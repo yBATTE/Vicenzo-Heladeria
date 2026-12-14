@@ -235,8 +235,8 @@ export default async function handler(req,res) {
       const code='HEL-'+randomBytes(8).toString('hex').toUpperCase();
       const {name,digest,sealed}=profileInput(input);
       const {rows}=await query(
-        "INSERT INTO cards(id,code,apple_token,alias,consent,dni_digest,profile_sealed) VALUES ($1,$2,$3,$4,false,$5,$6) ON CONFLICT(dni_digest) DO NOTHING RETURNING id",
-        [id,code,randomBytes(24).toString('hex'),name,digest,sealed]
+        "INSERT INTO cards(id,code,apple_token,alias,consent,dni_digest,profile_sealed) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(dni_digest) DO NOTHING RETURNING id",
+        [id,code,randomBytes(24).toString('hex'),name,input.consent===true,digest,sealed]
       );
       if (!rows.length) fail(409,'No se pudo emitir otra tarjeta. Si ya la agregaste, abrila desde Wallet. Si perdiste el acceso, consultá en el local.');
       return json(res,201,await getCard(id));

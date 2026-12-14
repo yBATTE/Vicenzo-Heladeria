@@ -54,9 +54,11 @@ function join(){
   <p>Sumá un sello por compra superior a ${ars.format(settings.minimumCents/100)}. Tenés ${settings.validityDays} días desde el primer sello para canjear.</p>
   ${milestones(settings.rewards)}</div>
   <form class="box" id="join"><h2>Creá tu tarjeta</h2>${identityFields()}
+  <label class="check"><input type="checkbox" name="promos" value="yes" checked> Quiero recibir promos de Vicenzo en Wallet</label>
   <button>Obtener mi tarjeta</button><output id="status" aria-live="polite"></output></form></section>`;
   form('join',async values=>{
-    const created=await api('/cards',values);
+    const {dni,name,phone,promos}=values;
+    const created=await api('/cards',{dni,name,phone,consent:promos==='yes'});
     location.replace('/?tarjeta='+created.id);
   });
 }
@@ -86,7 +88,7 @@ function customer(card){
   <div class="row">${settings.apple?`<a class="button wallet-button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a>`:''}
   ${settings.google?`<a class="button" href="/api/card/${card.id}/google">Añadir a Google Wallet</a>`:''}
   <button class="secondary" id="refresh">Actualizar saldo</button></div></div>
-  <div class="box"><label class="check"><input type="checkbox" id="consent" ${card.consent?'checked':''}> Recibir novedades en Wallet</label><output id="status" aria-live="polite"></output></div></section>`;
+  <div class="box"><label class="check"><input type="checkbox" id="consent" ${card.consent?'checked':''}> Quiero recibir promos de Vicenzo en Wallet</label><output id="status" aria-live="polite"></output></div></section>`;
   if(read('profile')) form('profile',async values=>customer(await api('/card/'+card.id+'/profile',values)),'profile-status');
   read('refresh').onclick=async()=>{try{customer(await api('/card/'+card.id));}catch(error){show(error.message);}};
   read('consent').onchange=async event=>{

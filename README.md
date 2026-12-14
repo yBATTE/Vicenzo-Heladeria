@@ -42,7 +42,7 @@ Creá un emisor y una clase Loyalty aprobada con marca, logo y nombre del progra
 
 Un sello o canje sincroniza el saldo. Un aviso voluntario usa los mensajes de Google Wallet o el campo de novedades del pase Apple. Si un proveedor falla, el movimiento queda grabado y administración puede volver a procesar las actualizaciones pendientes. El estado del panel refleja el procesamiento técnico y la entrega visible depende de Wallet. [Límites de avisos de Google Wallet](https://developers.google.com/wallet/retail/loyalty-cards/use-cases/trigger-push-notifications)
 
-El enlace de una tarjeta funciona como acceso del cliente a su saldo. Debe conservarse en el navegador o compartirse solo con el titular. Los avisos promocionales se habilitan desde la tarjeta después del alta. Toda la prueba de SQLite y los datos de caja quedan fuera del paquete.
+El enlace de una tarjeta funciona como acceso del cliente a su saldo. Debe conservarse en el navegador o compartirse solo con el titular. La casilla de promociones en Wallet aparece marcada al crear la tarjeta. El cliente puede desmarcarla antes del alta o cambiar la preferencia desde su tarjeta. La actualización no modifica las preferencias guardadas. Toda la prueba de SQLite y los datos de caja quedan fuera del paquete.
 
 
 ## Campañas de Apple Wallet
