@@ -58,6 +58,7 @@ CREATE SEQUENCE IF NOT EXISTS pass_revision START 2;
 `;
 
 export const loyaltyColumns = {
+  staff_accounts:{role:"text NOT NULL DEFAULT 'cashier' CHECK (role IN ('admin','cashier'))"},
   cards:{profile_sealed:'text', cycle_started_at:'timestamptz', redeemed_mask:'integer NOT NULL DEFAULT 0'},
   movements:{reward_level:'integer'},
 };

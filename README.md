@@ -71,3 +71,10 @@ Entrá con un administrador provisionado por STAFF_JSON y abrí Usuarios de caja
 La pantalla de Notificaciones muestra la última ejecución de la ruta automática. El botón de procesamiento manual no modifica ese registro. Para revisar la cola cada minuto en Hobby, se puede clonar este repositorio en un VPS con Bash, curl y cron, y ejecutar `bash ops/install-notification-cron.sh`. El instalador verifica el endpoint de producción, pide el mismo CRON_SECRET que ya está configurado en Vercel y agrega una sola entrada al crontab del usuario actual. Los archivos de autorización se guardan en `~/.config/vicenzo` con permisos privados. Verificá que el servicio de cron esté en ejecución en el VPS.
 
 El título y el mensaje se muestran sin fecha u hora agregadas. Wallet puede mostrar su propia hora de entrega. Apple genera la alerta a partir del cambio del contenido del pase, por lo que repetir un mensaje idéntico puede actualizar el pase sin producir un nuevo aviso visible.
+
+
+### Contraseña del administrador
+
+Desde el panel, elegí Cambiar clave y usá la contraseña actual para autorizar el cambio. Una frase de al menos 12 caracteres puede ser más fácil de recordar. La primera vez que un administrador de STAFF_JSON hace el cambio, conserva su usuario y permisos, y su nueva contraseña queda en la base como un hash scrypt con sal. El valor anterior de STAFF_JSON deja de ser válido y las otras sesiones abiertas se invalidan.
+
+Después de comprobar que podés entrar con la nueva contraseña desde otra ventana, eliminá esa cuenta de STAFF_JSON en Vercel y desplegá para retirar la contraseña anterior de las variables. Si ese JSON también contiene otras cuentas de caja que todavía usás, conservá sus entradas. Las cuentas creadas desde Usuarios de caja ya guardan sus contraseñas como hashes scrypt con sal.

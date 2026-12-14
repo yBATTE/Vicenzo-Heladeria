@@ -23,7 +23,7 @@ function temporaryPassword() {
 }
 
 export async function listStaff() {
-  const {rows}=await query('SELECT username,name,active,must_change,temp_until,created_at FROM staff_accounts ORDER BY lower(name),username');
+  const {rows}=await query("SELECT username,name,active,must_change,temp_until,created_at FROM staff_accounts WHERE role='cashier' ORDER BY lower(name),username");
   return rows;
 }
 
@@ -50,7 +50,7 @@ export async function addCashier(name,reserved) {
 
 export async function setStaffActive(user,active) {
   const {rows}=await query(`UPDATE staff_accounts SET active=$2,version=version+1
-    WHERE username=$1 AND active<>$2 RETURNING username`,[user,active]);
+    WHERE username=$1 AND role='cashier' AND active<>$2 RETURNING username`,[user,active]);
   return rows.length>0;
 }
 
@@ -59,7 +59,7 @@ export async function resetStaffPassword(user) {
   const hash=await hashPassword(password);
   const expiresAt=expiresTomorrow();
   const {rows}=await query(`UPDATE staff_accounts SET password_hash=$2,temp_until=$3,
-    must_change=true,version=version+1 WHERE username=$1 RETURNING username`,[user,hash,expiresAt]);
+    must_change=true,version=version+1 WHERE username=$1 AND role='cashier' RETURNING username`,[user,hash,expiresAt]);
   return rows.length ? {user,password,expiresAt} : null;
 }
 
@@ -68,5 +68,12 @@ export async function changeStaffPassword(user,version,password) {
   const {rows:[account]}=await query(`UPDATE staff_accounts SET password_hash=$3,temp_until=NULL,
     must_change=false,version=version+1 WHERE username=$1 AND version=$2 AND active=true
     AND (must_change=false OR temp_until>$4) RETURNING version`,[user,version,hash,new Date().toISOString()]);
+  return account?.version;
+}
+
+export async function migrateAdminPassword(user,name,password) {
+  const passwordHash=await hashPassword(password);
+  const {rows:[account]}=await query(`INSERT INTO staff_accounts (username,name,password_hash,role,must_change)
+    VALUES ($1,$2,$3,'admin',false) ON CONFLICT(username) DO NOTHING RETURNING version`,[user,name,passwordHash]);
   return account?.version;
 }

@@ -105,27 +105,32 @@ function login(){
   ${settings.demo?'<p>Prueba local · caja / demo-caja · admin / demo-admin</p>':''}</form>`;
   form('login',async values=>{actor=await api('/login',values);panel();});
 }
-function changeTemporaryPassword(){
-  app.innerHTML=`<form id="change-temp-password" class="box narrow"><h2>Elegí tu clave de caja</h2>
-    <p>Hola, ${e(actor.name || actor.user)}. Ingresá la clave temporal y elegí una nueva de al menos 12 caracteres.</p>
-    <label>Clave temporal<input name="current" type="password" autocomplete="current-password" required maxlength="160"></label>
+function passwordPanel(){
+  const temporary=Boolean(actor.mustChange);
+  app.innerHTML=`<form id="change-password" class="box narrow">
+    <h2>${temporary?'Elegí tu clave de caja':'Cambiar contraseña'}</h2>
+    <p>${temporary?'Ingresá la clave temporal y elegí una nueva.':'Ingresá tu clave actual y elegí una nueva de al menos 12 caracteres.'}</p>
+    <label>${temporary?'Clave temporal':'Clave actual'}<input name="current" type="password" autocomplete="current-password" required maxlength="160"></label>
     <label>Nueva clave<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="160"></label>
     <label>Repetí la nueva clave<input name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="160"></label>
-    <button>Guardar clave y entrar</button><button type="button" class="secondary" id="exit-password">Salir</button>
+    <button>${temporary?'Guardar clave y entrar':'Guardar nueva clave'}</button>
+    <button type="button" class="secondary" id="exit-password">${temporary?'Salir':'Volver al panel'}</button>
     <output id="status" aria-live="polite"></output></form>`;
-  form('change-temp-password',async values=>{
+  form('change-password',async values=>{
     if(values.password!==values.confirm) throw new Error('Las claves no coinciden');
     actor=await api('/staff/password',{current:values.current,password:values.password});
     panel();
+    show('Clave actualizada.',actor.role==='admin'?'panel-status':'status');
   });
   read('exit-password').onclick=async()=>{
+    if(!temporary){panel();return;}
     try{await api('/logout',{});login();}catch(error){show(error.message);}
   };
 }
 function panel(){
-  if(actor.mustChange){changeTemporaryPassword();return;}
+  if(actor.mustChange){passwordPanel();return;}
   const isAdmin=actor.role==='admin';
-  app.innerHTML=`<div class="row panel-title"><div><h1>${isAdmin?'Administración':'Panel de caja'}</h1><p>Club Vicenzo · ${e(actor.user)}</p></div><button class="secondary" id="logout">Salir</button></div>
+  app.innerHTML=`<div class="row panel-title"><div><h1>${isAdmin?'Administración':'Panel de caja'}</h1><p>Club Vicenzo · ${e(actor.user)}</p></div><div class="row">${actor.canChangePassword?'<button class="secondary" id="change-own-password">Cambiar clave</button>':''}<button class="secondary" id="logout">Salir</button></div></div>
   ${isAdmin?`<nav class="row admin-nav" aria-label="Secciones de administración">
     <button type="button" data-section="checkout" aria-pressed="false">Caja</button>
     <button type="button" data-section="admin" aria-pressed="true">Clientes</button>
@@ -138,6 +143,9 @@ function panel(){
   ${isAdmin?'<section class="box" id="admin"></section><section id="notifications" hidden></section><section id="staff-users" hidden></section>':''}`;
   form('lookup',values=>lookup(values.code));
   read('scan').onclick=toggleScan;
+  if(read('change-own-password')) read('change-own-password').onclick=async()=>{
+    try{await stopScanner();passwordPanel();}catch(error){show(error.message);}
+  };
   read('logout').onclick=async()=>{try{await stopScanner();await api('/logout',{});selected=null;login();}catch(error){show(error.message);}};
   if(isAdmin){
     const tabs=[...app.querySelectorAll('[data-section]')];

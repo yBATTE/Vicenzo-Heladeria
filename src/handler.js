@@ -5,14 +5,14 @@ import { demo, query, transaction } from './db.js';
 import { apple, google, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
 import { listCampaigns, recordAutomaticRun, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
-import { addCashier, changeStaffPassword, getStaff, listStaff, passwordMatches, resetStaffPassword, setStaffActive } from './staff.js';
+import { addCashier, changeStaffPassword, getStaff, listStaff, migrateAdminPassword, passwordMatches, resetStaffPassword, setStaffActive } from './staff.js';
 import { dniKey, minimumCents, validityDays, rewards, progress, publicCard, sealProfile } from './loyalty.js';
 
 const require = createRequire(import.meta.url);
 const secret = process.env.SESSION_SECRET || (demo ? randomBytes(32).toString('hex') : '');
 const staff = JSON.parse(process.env.STAFF_JSON || (demo ? '{"caja":{"password":"demo-caja","role":"cashier"},"admin":{"password":"demo-admin","role":"admin"}}' : '{}'));
 if (secret.length < 32) throw new Error('SESSION_SECRET debe tener al menos 32 caracteres');
-if (!demo && (!Object.values(staff).some(user => user.role==='admin') || Object.values(staff).some(user => !['admin','cashier'].includes(user.role) || typeof user.password !== 'string' || user.password.length < 16))) {
+if (!demo && Object.values(staff).some(user => !user || !['admin','cashier'].includes(user.role) || typeof user.password !== 'string' || user.password.length < 16)) {
   throw new Error('Configurá STAFF_JSON con roles válidos y claves de 16 caracteres o más');
 }
 
@@ -51,7 +51,8 @@ function signIn(res,user,version) {
 }
 const temporaryExpired=account=>account.must_change && (!account.temp_until || Date.parse(account.temp_until)<=Date.now());
 function staffView(actor) {
-  return {user:actor.user,name:actor.name,role:actor.role,mustChange:actor.mustChange};
+  return {user:actor.user,name:actor.name,role:actor.role,mustChange:actor.mustChange,
+    canChangePassword:actor.role==='admin' || Number.isInteger(actor.version)};
 }
 async function session(req) {
   const raw = req.headers.cookie?.match(/(?:^|; *)staff=([^;]+)/)?.[1] || '';
@@ -59,11 +60,10 @@ async function session(req) {
   if (!signature || !equal(mac(payload),signature)) fail(401,'Ingresá al panel');
   const [user, expires, version] = JSON.parse(Buffer.from(payload,'base64url').toString());
   if (expires<Date.now()) fail(401,'Ingresá al panel');
-  if (Object.hasOwn(staff,user) && version==null) return {user,role:staff[user].role};
-  if (!Number.isInteger(version)) fail(401,'Ingresá al panel');
   const account=await getStaff(user);
+  if (!account && Object.hasOwn(staff,user) && version==null) return {user,role:staff[user].role};
   if (!account?.active || version!==account.version || temporaryExpired(account)) fail(401,'Ingresá al panel');
-  return {user,name:account.name,role:'cashier',mustChange:Boolean(account.must_change),version};
+  return {user,name:account.name,role:account.role,mustChange:Boolean(account.must_change),version};
 }
 function passwordField(value) {
   if (typeof value!=='string' || !value.length || value.length>160) fail(400,'Contraseña inválida');
@@ -294,23 +294,24 @@ export default async function handler(req,res) {
       const entered=field(input.user,60,'Usuario');
       const password=passwordField(input.password);
       const user=Object.hasOwn(staff,entered) ? entered : entered.toLowerCase();
-      if (Object.hasOwn(staff,user)) {
+      const account=await getStaff(user) || (user!==entered ? await getStaff(entered) : null);
+      if (!account && Object.hasOwn(staff,user)) {
         if (!equal(staff[user].password,password)) fail(401,'Credenciales incorrectas');
         signIn(res,user);
-        return json(res,200,{user,role:staff[user].role});
+        return json(res,200,staffView({user,role:staff[user].role}));
       }
-      const account=await getStaff(user);
       if (!(await passwordMatches(password,account?.password_hash)) || !account?.active || temporaryExpired(account)) {
         fail(401,'Credenciales incorrectas o clave temporal vencida');
       }
-      signIn(res,user,account.version);
-      return json(res,200,{user,name:account.name,role:'cashier',mustChange:Boolean(account.must_change)});
+      signIn(res,account.username,account.version);
+      return json(res,200,staffView({user:account.username,name:account.name,role:account.role,
+        version:account.version,mustChange:Boolean(account.must_change)}));
     }
     const actor=await session(req);
     if (method==='GET' && path==='/api/session') return json(res,200,staffView(actor));
     if (method==='POST' && path==='/api/logout') { cookie(res,'',0); return json(res,200,{}); }
     if (method==='POST' && path==='/api/staff/password') {
-      if (!Number.isInteger(actor.version)) fail(403,'Esta cuenta se configura desde STAFF_JSON');
+      if (!Number.isInteger(actor.version) && actor.role!=='admin') fail(403,'Esta cuenta se configura desde STAFF_JSON');
       await limit(req,'password-change:'+actor.user,8);
       const input=await body(req);
       const current=passwordField(input.current);
@@ -318,14 +319,21 @@ export default async function handler(req,res) {
       if (next.trim().length<12 || /^[0-9. -]+$/.test(next) || next===current) {
         fail(400,'Elegí una clave distinta de al menos 12 caracteres y que incluya alguna letra o símbolo');
       }
-      const account=await getStaff(actor.user);
-      if (!account || account.version!==actor.version || !(await passwordMatches(current,account.password_hash))) {
-        fail(401,'La clave actual es incorrecta o la sesión venció');
+      let version;
+      if (Number.isInteger(actor.version)) {
+        const account=await getStaff(actor.user);
+        if (!account || account.version!==actor.version || !(await passwordMatches(current,account.password_hash))) {
+          fail(401,'La clave actual es incorrecta o la sesión venció');
+        }
+        version=await changeStaffPassword(actor.user,actor.version,next);
+      } else {
+        const bootstrap=staff[actor.user];
+        if (!bootstrap || !equal(bootstrap.password,current)) fail(401,'La clave actual es incorrecta');
+        version=await migrateAdminPassword(actor.user,actor.name || actor.user,next);
       }
-      const version=await changeStaffPassword(actor.user,actor.version,next);
       if (!version) fail(401,'La sesión cambió. Volvé a ingresar');
       signIn(res,actor.user,version);
-      return json(res,200,staffView({...actor,mustChange:false}));
+      return json(res,200,staffView({...actor,version,mustChange:false}));
     }
     if (actor.mustChange) fail(403,'Cambiá la clave temporal para ingresar a caja');
     if (method==='GET' && path==='/api/lookup') {
@@ -349,7 +357,7 @@ export default async function handler(req,res) {
       if (typeof user!=='string' || !/^[a-z0-9.]{1,50}$/.test(user) || typeof active!=='boolean') fail(400,'Usuario o estado inválido');
       if (!(await setStaffActive(user,active))) {
         const current=await getStaff(user);
-        if (!current || Boolean(current.active)!==active) fail(404,'Usuario de caja inexistente');
+        if (current?.role!=='cashier' || Boolean(current.active)!==active) fail(404,'Usuario de caja inexistente');
       }
       return json(res,200,{active});
     }
