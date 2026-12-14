@@ -58,3 +58,19 @@ main [hidden]{display:none!important}
   .admin-nav button{transition:none}
   [data-admin-view]:not([hidden]),.admin-loading span{animation:none}
 }
+
+
+.client-actions-cell{text-align:right}
+.client-more{display:inline-grid;place-items:center;min-width:44px;padding:0 .55rem;font-size:1.35rem;line-height:1}
+.client-dialog{width:min(28rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:1rem 1.2rem;box-shadow:0 14px 44px #42221f28}
+.client-dialog::backdrop{background:#211a1760}
+.client-dialog[data-kind=actions]{position:fixed;margin:0;width:min(15rem,calc(100% - 1rem));padding:.65rem}
+.client-dialog[data-kind=actions]::backdrop{background:transparent}
+.client-dialog[data-kind=actions] h2{font:700 .85rem/1.2 "DM Sans",sans-serif;padding:.3rem .5rem;color:var(--muted);overflow-wrap:anywhere}
+.client-actions{display:grid;gap:.25rem}
+.client-actions button{text-align:left;background:transparent;color:var(--ink);padding:.55rem;min-height:40px}
+.client-actions button:enabled:hover,.client-actions button:focus-visible{background:#f0dfd2}
+.client-actions .notice{padding:.15rem .55rem .4rem}
+.client-dialog .recovery-ticket{border:0;padding:0;margin:.5rem auto 0}
+.recovery-result{margin-top:.65rem}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

@@ -261,23 +261,70 @@ async function toggleScan(){
     button.disabled=false;
   }
 }
-function recoveryTarget(card){
-  return `<p><strong>${e(card.alias || 'Tarjeta sin nombre')}</strong> · ${e(card.code)} · ${card.balance} sellos</p>
-    <button type="button" class="secondary" data-recovery-card="${card.id}">Generar QR de recuperación</button>`;
+function clientActions(card){
+  return `<button type="button" class="secondary client-more" data-client-actions="${card.id}"
+    aria-label="Acciones de ${e(card.alias || card.code)}" aria-haspopup="dialog" aria-controls="client-dialog">⋯</button>`;
 }
-async function displayRecovery(cardId){
-  read('recovery-qr').replaceChildren();
-  show('','admin-status');
-  const {qr,expiresAt}=await api('/admin/recovery-qr',{cardId});
-  if (!read('recovery-qr')) return;
-  read('recovery-qr').innerHTML=`<section class="recovery-ticket">
-    <h3>Escaneá para recuperar tu tarjeta</h3>
-    <img width="240" height="240" alt="QR temporal de recuperación" src="${e(qr)}">
-    <p>Se puede usar una vez. Disponible hasta las ${e(new Intl.DateTimeFormat('es-AR',{timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(expiresAt)))}.</p>
-    <button type="button" class="secondary" id="hide-recovery">Ocultar QR</button>
-    </section>`;
-  read('hide-recovery').onclick=()=>read('recovery-qr').replaceChildren();
-  read('recovery-qr').scrollIntoView({block:'nearest'});
+function clientDialog(dialog,title,content,kind='detail'){
+  dialog.dataset.kind=kind;
+  dialog.style.removeProperty('left');
+  dialog.style.removeProperty('top');
+  dialog.innerHTML=`<h2 id="client-dialog-title" tabindex="-1">${e(title)}</h2>${content}`;
+  if(!dialog.open) dialog.showModal();
+  dialog.querySelector('h2').focus();
+}
+function openClientActions(dialog,card,button){
+  const available=(settings.apple||settings.google) && card.consent;
+  const reason=card.consent?'Wallet todavía no está configurado.':'El cliente no activó las promos en Wallet.';
+  const anchor=button.getBoundingClientRect();
+  clientDialog(dialog,card.alias || card.code,`<div class="client-actions">
+    <button type="button" data-client-command="recover">Recuperar tarjeta</button>
+    <button type="button" data-client-command="announce" ${available?'':'disabled'}>Enviar aviso</button>
+    ${available?'':`<p class="notice">${reason}</p>`}
+  </div>`,'actions');
+  const width=dialog.offsetWidth;
+  const height=dialog.offsetHeight;
+  const top=anchor.bottom+height+8<=window.innerHeight ? anchor.bottom+4 : anchor.top-height-4;
+  dialog.style.left=Math.min(Math.max(8,anchor.right-width),window.innerWidth-width-8)+'px';
+  dialog.style.top=Math.max(8,top)+'px';
+  dialog.querySelector('[data-client-command]').focus();
+}
+async function showClientRecovery(dialog,card){
+  clientDialog(dialog,'Recuperar tarjeta',`<p>${e(card.alias || card.code)}</p>
+    <p id="client-recovery-status" role="status">Generando QR…</p>
+    <button type="button" class="secondary" data-client-command="close">Cerrar</button>`);
+  const status=dialog.querySelector('#client-recovery-status');
+  try{
+    const {qr,expiresAt}=await api('/admin/recovery-qr',{cardId:card.id});
+    if(!dialog.open || !dialog.contains(status)) return;
+    const expires=new Intl.DateTimeFormat('es-AR',{timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(expiresAt));
+    clientDialog(dialog,'Recuperar tarjeta',`<div class="recovery-ticket">
+      <img width="240" height="240" alt="QR temporal de recuperación" src="${e(qr)}">
+      <p>Mostrale este QR a ${e(card.alias || card.code)}. Se puede usar una vez y vence a las ${e(expires)}.</p>
+      <button type="button" class="secondary" data-client-command="close">Cerrar</button>
+    </div>`);
+  }catch(error){
+    if(dialog.open && dialog.contains(status)) status.textContent=error.message;
+  }
+}
+function showClientAnnouncement(dialog,card){
+  if(!card.consent || !(settings.apple||settings.google)) return;
+  clientDialog(dialog,'Enviar aviso',`<p>Destinatario: <strong>${e(card.alias || card.code)}</strong></p>
+    <form id="client-announcement">
+      <label>Título<input name="title" maxlength="50" required></label>
+      <label>Mensaje<textarea name="message" maxlength="150" rows="3" required></textarea></label>
+      <div class="row"><button>Enviar aviso</button><button type="button" class="secondary" data-client-command="close">Cancelar</button></div>
+      <output id="client-announcement-status" aria-live="polite"></output>
+    </form>`);
+  const composer=read('client-announcement');
+  composer.querySelector('input').focus();
+  form('client-announcement',async values=>{
+    const result=await api('/announcement',{cardId:card.id,...values});
+    if(!dialog.isConnected) return;
+    if(dialog.open && dialog.contains(composer)) dialog.close();
+    show(result.synced?'Aviso procesado por Wallet.':'Aviso registrado. Quedó una sincronización pendiente.','admin-status');
+    if(!result.synced) read('retry').hidden=false;
+  },'client-announcement-status');
 }
 async function loadAdmin(q=''){
   const section=read('admin');
@@ -293,38 +340,44 @@ async function loadAdmin(q=''){
   <details class="recovery-tools"><summary>Buscar por DNI para recuperar una tarjeta</summary>
   <form id="recovery-lookup"><label>DNI del cliente<input name="dni" inputmode="numeric" maxlength="12" required></label>
   <button class="secondary">Buscar por DNI</button></form><div id="recovery-target"></div></details>
-  <div id="recovery-qr" aria-live="polite"></div>
-  <div class="scroll spaced"><table><thead><tr><th>Cliente</th><th>Código</th><th>Sellos</th><th>Avisos</th><th>Recuperación</th></tr></thead><tbody>
-  ${data.cards.map(card=>`<tr><td>${e(card.alias || 'Sin nombre')}</td><td>${e(card.code)}</td><td>${card.balance}</td><td>${card.consent?'Sí':'No'}</td><td><button type="button" class="secondary" data-recovery-card="${card.id}" aria-label="Recuperar tarjeta ${e(card.code)}">Generar QR</button></td></tr>`).join('')}</tbody></table></div>
-  ${settings.apple||settings.google?`<form class="spaced" id="announcement"><label>Enviar novedad a un cliente<select name="cardId" required><option value="">Elegí una tarjeta</option>${data.cards.filter(card=>card.consent).map(card=>`<option value="${card.id}">${e(card.alias || card.code)}</option>`).join('')}</select></label>
-  <label>Título<input name="title" required maxlength="50"></label><label>Mensaje<textarea name="message" required maxlength="150"></textarea></label><button>Enviar aviso</button></form>`:''}
-  ${data.pending?'<button class="secondary spaced" id="retry">Reintentar sincronizaciones</button>':''}
+  <div class="scroll spaced"><table><thead><tr><th>Cliente</th><th>Código</th><th>Sellos</th><th>Avisos</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+  ${data.cards.map(card=>`<tr><td>${e(card.alias || 'Sin nombre')}</td><td>${e(card.code)}</td><td>${card.balance}</td><td>${card.consent?'Sí':'No'}</td><td class="client-actions-cell">${clientActions(card)}</td></tr>`).join('')}</tbody></table></div>
+  <dialog id="client-dialog" aria-labelledby="client-dialog-title" class="client-dialog"></dialog>
+  <button type="button" class="secondary spaced" id="retry" ${data.pending?'':'hidden'}>Reintentar sincronizaciones</button>
   <output id="admin-status" aria-live="polite"></output>
   <h2 class="spaced">Últimos movimientos</h2><div class="scroll"><table><thead><tr><th>Fecha</th><th>Tarjeta</th><th>Operación</th><th>Monto</th><th>Usuario</th></tr></thead><tbody>
   ${data.movements.map(item=>`<tr><td>${date(item.created_at)}</td><td>${e(item.alias || item.code)}</td><td>${item.kind==='credit'?'Sello':e(settings.rewards.find(reward=>reward.level===item.reward_level)?.label || 'Canje')}</td><td>${item.amount_cents == null ? '—' : ars.format(Number(item.amount_cents)/100)}</td><td>${e(item.staff)}</td></tr>`).join('')}</tbody></table></div>`;
   form('search',values=>loadAdmin(values.q),'admin-status');
+  const clients=new Map(data.cards.map(card=>[card.id,card]));
+  const dialog=read('client-dialog');
+  let selectedClient;
   form('recovery-lookup',async values=>{
     read('recovery-target').replaceChildren();
-    read('recovery-qr').replaceChildren();
     const card=await api('/admin/recovery-lookup',values);
+    if(!section.isConnected || !dialog.isConnected) return;
+    clients.set(card.id,card);
     read('recovery-lookup').reset();
-    read('recovery-target').innerHTML=recoveryTarget(card);
+    read('recovery-target').innerHTML=`<div class="row recovery-result">
+      <strong>${e(card.alias || 'Tarjeta sin nombre')}</strong><span>${e(card.code)} · ${card.balance} sellos</span>
+      ${clientActions(card)}</div>`;
   },'admin-status');
-  section.onclick=async event=>{
-    const button=event.target.closest('button[data-recovery-card]');
+  section.onclick=event=>{
+    const button=event.target.closest('button[data-client-actions]');
     if(!button) return;
-    button.disabled=true;
-    try{await displayRecovery(button.dataset.recoveryCard);}
-    catch(error){show(error.message,'admin-status');}
-    finally{button.disabled=false;}
+    selectedClient=clients.get(button.dataset.clientActions);
+    if(selectedClient) openClientActions(dialog,selectedClient,button);
   };
-  if(read('announcement')) form('announcement',async values=>{
-    if(!confirm('¿Enviar este aviso al cliente elegido?')) return;
-    const result=await api('/announcement',values);
-    read('announcement').reset();
-    await loadAdmin(q);
-    show(result.synced?'Aviso procesado por Wallet.':'Aviso registrado. Quedó una sincronización pendiente.','admin-status');
-  },'admin-status');
+  dialog.onclick=event=>{
+    if(event.target===dialog){
+      const bounds=dialog.getBoundingClientRect();
+      if(event.clientX<bounds.left || event.clientX>bounds.right || event.clientY<bounds.top || event.clientY>bounds.bottom) dialog.close();
+    }
+    const action=event.target.closest('button[data-client-command]')?.dataset.clientCommand;
+    if(action==='close') dialog.close();
+    if(action==='recover') void showClientRecovery(dialog,selectedClient);
+    if(action==='announce') showClientAnnouncement(dialog,selectedClient);
+  };
+  dialog.onclose=()=>{if(!dialog.open) dialog.replaceChildren();};
   if(read('retry')) read('retry').onclick=async event=>{
     event.target.disabled=true;
     try{const result=await api('/retry',{});await loadAdmin(q);show(result.processed+' actualizaciones procesadas.','admin-status');}
