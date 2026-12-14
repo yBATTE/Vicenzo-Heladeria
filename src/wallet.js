@@ -1,9 +1,26 @@
 import { createSign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { connect } from 'node:http2';
 import { query } from './db.js';
-import { apple, google, brand, reward, goal, origin } from './config.js';
+import { apple, google, brand, goal, origin } from './config.js';
+
+import { openProfile, progress } from './loyalty.js';
 
 const env = process.env;
+const dates = new Intl.DateTimeFormat('es-AR',{dateStyle:'short',timeZone:'America/Argentina/Buenos_Aires'});
+const walletAssets = new Map();
+function walletArt(balance) {
+  if (!walletAssets.has(balance)) {
+    const names=['icon.png','icon@2x.png','icon@3x.png','logo.png','logo@2x.png','logo@3x.png',
+      'strip.png','strip@2x.png','strip@3x.png'];
+    const images=Promise.all(names.map(async name=>{
+      const asset=name.startsWith('strip') ? 'stamps/'+name.replace('strip',String(balance)) : name;
+      return [name,await readFile(new URL('./wallet-art/'+asset,import.meta.url))];
+    })).then(Object.fromEntries).catch(error=>{walletAssets.delete(balance);throw error;});
+    walletAssets.set(balance,images);
+  }
+  return walletAssets.get(balance);
+}
 const pem = key => env[key].replaceAll('\\n', '\n');
 const classId = () => env.GOOGLE_ISSUER_ID + '.' + env.GOOGLE_CLASS_SUFFIX;
 const objectId = card => env.GOOGLE_ISSUER_ID + '.' + card.id;
@@ -31,18 +48,33 @@ export async function googleLink(card) {
 
 export async function applePass(card) {
   const { PKPass } = await import('passkit-generator');
-  const pass = new PKPass({'icon.png':Buffer.from(env.APPLE_ICON_BASE64,'base64')}, {
+  const profile=openProfile(card.profile_sealed);
+  const state=progress(card);
+  const pass = new PKPass(await walletArt(state.balance), {
     wwdr:pem('APPLE_WWDR_PEM'), signerCert:pem('APPLE_CERT_PEM'), signerKey:pem('APPLE_KEY_PEM'),
     signerKeyPassphrase:env.APPLE_KEY_PASSPHRASE,
   }, {
     passTypeIdentifier:env.APPLE_PASS_TYPE, teamIdentifier:env.APPLE_TEAM_ID, serialNumber:card.id,
-    organizationName:brand, description:'Tarjeta de fidelidad', logoText:brand,
-    backgroundColor:'rgb(46, 30, 40)', foregroundColor:'rgb(255, 246, 232)', labelColor:'rgb(251, 189, 202)',
+    organizationName:brand, description:'Club Vicenzo · Tarjeta de fidelidad',
+    backgroundColor:'rgb(33, 26, 23)', foregroundColor:'rgb(255, 249, 239)', labelColor:'rgb(229, 214, 191)',
     webServiceURL:origin+'/wallet', authenticationToken:card.apple_token,
   });
   pass.type = 'storeCard';
-  pass.primaryFields.push({key:'stamps',label:'SELLOS',value:card.balance+' / '+goal, changeMessage:'Tus sellos: %@'});
-  pass.secondaryFields.push({key:'reward',label:'PREMIO',value:reward});
+  pass.headerFields.push({key:'stamps',label:'SELLOS',value:state.balance+' / '+goal,changeMessage:'Tus sellos: %@'});
+  pass.secondaryFields.push(
+    {key:'name',label:'TITULAR',value:card.alias || 'Completar datos en la web'},
+    {key:'dni',label:'DNI',value:profile?.dni || 'Pendiente'},
+  );
+  const available=state.rewards.find(item=>item.status==='available');
+  const next=state.rewards.find(item=>item.status==='locked');
+  if (available || next) pass.auxiliaryFields.push({key:'reward',label:available?'PREMIO DISPONIBLE':'PRÓXIMO PREMIO',value:(available || next).label});
+  if (state.expiresAt) {
+    pass.auxiliaryFields.push({key:'expiry',label:'VÁLIDO HASTA',value:dates.format(new Date(state.expiresAt))});
+  }
+  pass.backFields.push(
+    {key:'rules',label:'Cómo sumar y canjear',value:'Un sello por compra superior a $6.000. 3 sellos: 10% de descuento. 6 sellos: 15%. 10 sellos: 1/2 kg gratis. Cada premio se canjea una vez por ciclo. El ciclo dura 60 días desde el primer sello.'},
+    {key:'website',label:'Tarjeta web',value:origin+'/?tarjeta='+card.id},
+  );
   pass.backFields.push({key:'news',label:'Novedades',value:card.announcement || 'Bienvenido al club',changeMessage:'%@'});
   pass.setBarcodes({format:'PKBarcodeFormatQR',message:card.code,messageEncoding:'iso-8859-1',altText:card.code});
   return pass.getAsBuffer();
@@ -68,9 +100,9 @@ function push(token) {
 }
 
 export async function processJob(jobId) {
-  const {rows:[job]} = await query('SELECT j.*, c.id AS id_card, c.balance, c.consent FROM jobs j JOIN cards c ON c.id=j.card_id WHERE j.id=$1',[jobId]);
+  const {rows:[job]} = await query('SELECT j.*, c.id AS id_card, c.balance, c.consent, c.created_at AS card_created_at, c.cycle_started_at, c.redeemed_mask FROM jobs j JOIN cards c ON c.id=j.card_id WHERE j.id=$1',[jobId]);
   if (!job) return null;
-  const card = {id:job.id_card,balance:job.balance};
+  const card = {id:job.id_card,balance:progress({...job,created_at:job.card_created_at}).balance};
   const results = await Promise.allSettled([
     (async () => {
       if (job.google_done) return;

@@ -2,7 +2,7 @@
   "version": 2,
   "builds": [
     { "src": "public/**", "use": "@vercel/static" },
-    { "src": "api/handler.js", "use": "@vercel/node", "config": { "includeFiles": ["node_modules/html5-qrcode/html5-qrcode.min.js"] } }
+    { "src": "api/handler.js", "use": "@vercel/node", "config": { "includeFiles": ["node_modules/html5-qrcode/html5-qrcode.min.js", "src/wallet-art/**"] } }
   ],
   "routes": [
     { "src": "/api/(.*)", "dest": "/api/handler.js?_route=/api/$1" },

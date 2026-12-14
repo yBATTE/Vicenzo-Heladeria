@@ -1,8 +1,8 @@
 # Fidelidad digital para heladería
 
-El QR del mostrador abre el alta. El cliente completa únicamente su DNI y obtiene una tarjeta con saldo y QR personal. Puede añadirla a Apple Wallet cuando el proveedor esté configurado. Cada DNI tiene una sola tarjeta y se conserva un identificador derivado con HMAC. El DNI no aparece en Wallet ni permite recuperar la tarjeta desde otro teléfono. Las tarjetas anteriores conservan su saldo. El panel web funciona desde el teléfono del personal y ofrece cámara o ingreso manual del código. Administración consulta tarjetas, movimientos y sincronizaciones pendientes. Las novedades de Wallet se envían individualmente a clientes que dieron su consentimiento.
+El QR del mostrador abre el alta. El cliente completa DNI, nombre y apellido, y celular. Cada DNI tiene una tarjeta y el QR personal permite acreditar compras en caja. Apple Wallet muestra el nombre y el DNI del titular; el celular queda cifrado junto con el DNI en la base.
 
-La configuración inicial usa una marca genérica, un sello por compra, 10 sellos para un premio y un nombre provisorio de premio. Caja registra el monto en pesos por compra y el sistema guarda los centavos sin redondear. Dos compras distintas pueden tener el mismo monto. El QR identifica la tarjeta. El movimiento requiere acceso del personal y se registra con su usuario. Los reintentos de una misma operación usan el mismo identificador para evitar duplicados.
+Cada compra de más de ARS 6.000 acredita un sello. Los hitos son 3 sellos para 10% de descuento, 6 para 15% y 10 para medio kilo gratis. El ciclo dura 60 días desde el primer sello. Cada hito se canjea una vez por ciclo sin descontar sellos. Tras canjear los tres premios o vencer el período, la siguiente compra válida inaugura otro ciclo. Caja registra el monto, el hito canjeado y el usuario responsable.
 
 ## Prueba local
 
@@ -21,14 +21,14 @@ Abrí http://localhost:3000. El panel está en http://localhost:3000/?panel=1.
 | Caja | caja | demo-caja |
 | Administración | admin | demo-admin |
 
-Para probar el circuito, creá una tarjeta, buscala desde caja y acreditá una compra con su monto. Elegí un objetivo menor con `$env:STAMPS_REQUIRED='2'` antes de iniciar para probar el canje con dos compras. La demo guarda datos en SQLite dentro de `.demo`. Los botones Wallet aparecen cuando se configura su proveedor. La cámara necesita HTTPS o localhost, así que al probar desde otro teléfono usá una URL HTTPS.
+Para probar el circuito, creá una tarjeta, buscala desde caja y acreditá una compra con su monto. Usá tres compras de más de ARS 6.000 para probar el primer canje. La demo guarda datos en SQLite dentro de `.demo`. Los botones Wallet aparecen cuando se configura su proveedor. La cámara necesita HTTPS o localhost, así que al probar desde otro teléfono usá una URL HTTPS.
 
 ## Despliegue para el local
 
 1. Subí esta carpeta a un repositorio y elegila como raíz del proyecto en Vercel. Usá Node 24 y el preset Other.
 2. Creá una base PostgreSQL y configurá `DATABASE_URL` con SSL. El primer acceso crea las tablas. El usuario de conexión requiere permisos de creación en el esquema elegido. Usá una base dedicada a fidelidad.
 3. Cargá las variables de `.env.example` en el ambiente de destino. Para producción configurá `DEMO_MODE=0`, `APP_URL` con la URL HTTPS canónica, `SESSION_SECRET` aleatoria de al menos 32 caracteres y `STAFF_JSON` con una cuenta por persona y claves distintas de al menos 16 caracteres. Mantené las credenciales en variables privadas.
-4. Definí nombre comercial, premio y cantidad de sellos. El objetivo vigente determina cuánto descuenta cada canje, incluso para tarjetas emitidas antes de un cambio.
+4. Definí el nombre comercial con `SHOP_NAME`. Conservá el mismo `DNI_HASH_SECRET` entre despliegues, ya que mantiene la deduplicación y permite abrir los datos cifrados. Las tarjetas emitidas antes de este cambio pueden completar sus datos desde su enlace original.
 5. Probá alta, QR en caja, registro del monto y canje desde un teléfono. Desde Administración, abrí el cartel con QR de alta e imprimilo para el mostrador. El QR usa la URL canónica de la web.
 6. Verificá los pases y avisos de ambos proveedores en teléfonos reales. Usá un plan o alojamiento que admita la operación comercial. [Términos de Vercel](https://vercel.com/legal/terms)
 

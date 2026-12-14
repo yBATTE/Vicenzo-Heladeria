@@ -2,12 +2,12 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { demo, query, transaction } from './db.js';
-import { apple, google, brand, goal, origin, reward } from './config.js';
+import { apple, google, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
+import { dniKey, minimumCents, validityDays, rewards, progress, publicCard, sealProfile } from './loyalty.js';
 
 const require = createRequire(import.meta.url);
 const secret = process.env.SESSION_SECRET || (demo ? randomBytes(32).toString('hex') : '');
-const dniKey = process.env.DNI_HASH_SECRET || (demo ? 'local-demo-dni-key-never-used-in-production' : '');
 const staff = JSON.parse(process.env.STAFF_JSON || (demo ? '{"caja":{"password":"demo-caja","role":"cashier"},"admin":{"password":"demo-admin","role":"admin"}}' : '{}'));
 if (secret.length < 32) throw new Error('SESSION_SECRET debe tener al menos 32 caracteres');
 if (!demo && (!Object.values(staff).some(user => user.role==='admin') || Object.values(staff).some(user => !['admin','cashier'].includes(user.role) || typeof user.password !== 'string' || user.password.length < 16))) {
@@ -57,13 +57,21 @@ async function limit(req, name, max) {
     expires_at=CASE WHEN rate_limits.expires_at<=now() THEN excluded.expires_at ELSE rate_limits.expires_at END RETURNING hits`,[bucket]);
   if (row.hits>max) fail(429,'Esperá unos minutos antes de intentar de nuevo');
 }
-const cardFields = 'id, code, alias, consent, balance';
+const cardFields = 'id, code, alias, consent, balance, created_at, cycle_started_at, redeemed_mask, profile_sealed IS NOT NULL AS has_profile';
 async function getCard(id, privateFields=false) {
   if (!uuid(id)) fail(404,'Tarjeta inexistente');
   const {rows:[card]} = await query('SELECT '+(privateFields?'*':cardFields)+' FROM cards WHERE id=$1',[id]);
-  if (card) card.consent = Boolean(card.consent);
   if (!card) fail(404,'Tarjeta inexistente');
-  return card;
+  return privateFields ? card : publicCard(card);
+}
+function profileInput(input) {
+  const dni=field(input.dni,12,'DNI').replace(/[. ]/g,'').replace(/^0+/,'');
+  if (!/^[0-9]{7,8}$/.test(dni)) fail(400,'Ingresá un DNI argentino de 7 u 8 dígitos');
+  const name=field(input.name,80,'Nombre').replace(/\s+/g,' ');
+  const phone=field(input.phone,30,'Celular').replace(/[ ()-]/g,'');
+  if (!/^\+?\d{10,15}$/.test(phone)) fail(400,'Ingresá un número de celular con código de área');
+  if (dniKey.length<32) fail(503,'El alta de tarjetas todavía no está disponible');
+  return {name,digest:createHmac('sha256',dniKey).update(dni).digest('hex'),sealed:sealProfile({dni,phone})};
 }
 
 async function passkit(req,res,url) {
@@ -96,35 +104,44 @@ async function passkit(req,res,url) {
   if (section==='passes' && device===process.env.APPLE_PASS_TYPE && method==='GET') {
     const card=await getCard(registrations,true);
     if (!equal(req.headers.authorization || '', 'ApplePass '+card.apple_token)) fail(401,'Acceso inválido');
-    return res.writeHead(200,{'Content-Type':'application/vnd.apple.pkpass'}).end(await applePass(card));
+    const pass=await applePass(card);
+    return res.writeHead(200,{'Content-Type':'application/vnd.apple.pkpass'}).end(pass);
   }
   fail(404,'Ruta inexistente');
 }
 async function credit(input, actor) {
   const {cardId,id,kind}=input;
   if (!uuid(cardId) || !uuid(id) || !['credit','redeem'].includes(kind)) fail(400,'Movimiento inválido');
+  const rewardLevel=kind==='redeem' ? input.rewardLevel : null;
+  const reward=rewards.find(item=>item.level===rewardLevel);
+  if (kind==='redeem' && !reward) fail(400,'Seleccioná un premio válido');
   let amountCents=null;
   if (kind==='credit') {
     const amount=field(input.amount,13,'Monto');
     if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(amount)) fail(400,'Ingresá un monto en pesos sin separador de miles');
     const [pesos,centavos='']=amount.split(/[.,]/);
     amountCents=Number(pesos)*100+Number(centavos.padEnd(2,'0'));
-    if (amountCents<=0) fail(400,'El monto debe ser mayor a cero');
+    if (amountCents<=minimumCents) fail(400,'La compra debe superar los $6.000 para sumar un sello');
   }
   try {
     await transaction(async db => {
-      const {rows:[card]}=await db.query('SELECT balance FROM cards WHERE id=$1 FOR UPDATE',[cardId]);
+      const {rows:[card]}=await db.query('SELECT balance, created_at, cycle_started_at, redeemed_mask FROM cards WHERE id=$1 FOR UPDATE',[cardId]);
       if (!card) fail(404,'Tarjeta inexistente');
-      const {rows:[sent]}=await db.query('SELECT card_id,kind,amount_cents FROM movements WHERE id=$1',[id]);
+      const {rows:[sent]}=await db.query('SELECT card_id,kind,amount_cents,reward_level FROM movements WHERE id=$1',[id]);
       if (sent) {
-        if (sent.card_id!==cardId || sent.kind!==kind || String(sent.amount_cents)!==String(amountCents)) fail(409,'Movimiento ya utilizado');
+        if (sent.card_id!==cardId || sent.kind!==kind || String(sent.amount_cents)!==String(amountCents) || sent.reward_level!==rewardLevel) fail(409,'Movimiento ya utilizado');
         return;
       }
-      const delta=kind==='credit'?1:-goal;
-      if (card.balance+delta<0) fail(409,'La tarjeta todavía no tiene un premio disponible');
-      await db.query('INSERT INTO movements(id,card_id,staff,kind,amount_cents,delta) VALUES ($1,$2,$3,$4,$5,$6)',[id,cardId,actor,kind,amountCents,delta]);
+      const now=Date.now();
+      const state=progress(card,now);
+      const delta=kind==='credit'?1:0;
+      if (kind==='credit' && state.balance>=goal) fail(409,'Ya alcanzó los 10 sellos. Canjeá los premios pendientes antes de iniciar otro ciclo');
+      if (reward && state.rewards.find(item=>item.level===reward.level).status!=='available') fail(409,'Ese premio no está disponible para canjear');
+      const start=state.start || new Date(now).toISOString();
+      const mask=state.mask | (reward?.bit || 0);
+      await db.query('INSERT INTO movements(id,card_id,staff,kind,amount_cents,delta,reward_level) VALUES ($1,$2,$3,$4,$5,$6,$7)',[id,cardId,actor,kind,amountCents,delta,rewardLevel]);
       await db.query('SELECT pg_advisory_xact_lock(37823912)');
-      await db.query("UPDATE cards SET balance=balance+$2,revision=nextval('pass_revision') WHERE id=$1",[cardId,delta]);
+      await db.query("UPDATE cards SET balance=$2,cycle_started_at=$3,redeemed_mask=$4,revision=nextval('pass_revision') WHERE id=$1",[cardId,state.balance+delta,start,mask]);
       await db.query('INSERT INTO jobs(id,card_id) VALUES ($1,$2)',[id,cardId]);
     });
   } catch (error) {
@@ -151,19 +168,16 @@ export default async function handler(req,res) {
       const asset=require.resolve('html5-qrcode/html5-qrcode.min.js');
       return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(await readFile(asset));
     }
-    if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,reward,apple,google,demo});
+    if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google,demo});
     if (method==='POST' && path==='/api/cards') {
       await limit(req,'register',30);
       const input=await body(req);
       const id=randomUUID();
       const code='HEL-'+randomBytes(8).toString('hex').toUpperCase();
-      const dni=field(input.dni,12,'DNI').replace(/[. ]/g,'').replace(/^0+/,'');
-      if (!/^[0-9]{7,8}$/.test(dni)) fail(400,'Ingresá un DNI argentino de 7 u 8 dígitos');
-      if (dniKey.length<32) fail(503,'El alta de tarjetas todavía no está disponible');
-      const digest=createHmac('sha256',dniKey).update(dni).digest('hex');
+      const {name,digest,sealed}=profileInput(input);
       const {rows}=await query(
-        "INSERT INTO cards(id,code,apple_token,alias,consent,dni_digest) VALUES ($1,$2,$3,'',false,$4) ON CONFLICT(dni_digest) DO NOTHING RETURNING id",
-        [id,code,randomBytes(24).toString('hex'),digest]
+        "INSERT INTO cards(id,code,apple_token,alias,consent,dni_digest,profile_sealed) VALUES ($1,$2,$3,$4,false,$5,$6) ON CONFLICT(dni_digest) DO NOTHING RETURNING id",
+        [id,code,randomBytes(24).toString('hex'),name,digest,sealed]
       );
       if (!rows.length) fail(409,'No se pudo emitir otra tarjeta. Si ya la agregaste, abrila desde Wallet. Si perdiste el acceso, consultá en el local.');
       return json(res,201,await getCard(id));
@@ -177,11 +191,33 @@ export default async function handler(req,res) {
         return res.writeHead(200,{'Content-Type':'image/png'}).end(png);
       }
       if (method==='GET' && action==='apple' && apple) {
-        return res.writeHead(200,{'Content-Disposition':'attachment; filename="fidelidad.pkpass"','Content-Type':'application/vnd.apple.pkpass'}).end(await applePass(card));
+        const pass=await applePass(card);
+        return res.writeHead(200,{'Content-Disposition':'attachment; filename="fidelidad.pkpass"','Content-Type':'application/vnd.apple.pkpass'}).end(pass);
       }
       if (method==='GET' && action==='google' && google) {
         await limit(req,'google-pass',40);
         return res.writeHead(302,{Location:await googleLink(card)}).end();
+      }
+      if (method==='POST' && action==='profile') {
+        await limit(req,'profile',20);
+        const {name,digest,sealed}=profileInput(await body(req));
+        const job=randomUUID();
+        try {
+          await transaction(async db=>{
+            const {rows:[existing]}=await db.query('SELECT dni_digest,profile_sealed FROM cards WHERE id=$1 FOR UPDATE',[id]);
+            if (!existing || existing.profile_sealed || (existing.dni_digest && !equal(existing.dni_digest,digest))) {
+              fail(409,'No pudimos actualizar los datos de esta tarjeta');
+            }
+            await db.query('SELECT pg_advisory_xact_lock(37823912)');
+            await db.query("UPDATE cards SET alias=$2,dni_digest=$3,profile_sealed=$4,revision=nextval('pass_revision') WHERE id=$1",[id,name,digest,sealed]);
+            await db.query('INSERT INTO jobs(id,card_id) VALUES ($1,$2)',[job,id]);
+          });
+        } catch (error) {
+          if (error.code==='23505') fail(409,'No pudimos actualizar los datos de esta tarjeta');
+          throw error;
+        }
+        await processJob(job);
+        return json(res,200,await getCard(id));
       }
       if (method==='POST' && action==='consent') {
         const input=await body(req);
@@ -208,7 +244,7 @@ export default async function handler(req,res) {
       const code=field(url.searchParams.get('code'),40,'Código').toUpperCase();
       const {rows:[card]}=await query('SELECT '+cardFields+' FROM cards WHERE code=$1',[code]);
       if (!card) fail(404,'No encontramos esa tarjeta');
-      return json(res,200,card);
+      return json(res,200,publicCard(card));
     }
     if (method==='POST' && path==='/api/movement') return json(res,200,await credit(await body(req),actor.user));
     if (actor.role!=='admin') fail(403,'Acceso reservado a administración');
@@ -246,7 +282,7 @@ h1{font:3rem Georgia,serif;margin:.5rem 0}p{margin:.8rem 0}img{display:block;wid
         query('SELECT id FROM jobs WHERE NOT (google_done AND apple_done) ORDER BY created_at LIMIT 5'),
         query('SELECT (SELECT count(*) FROM cards) AS cards,(SELECT count(*) FROM movements WHERE kind=\'credit\') AS credits,(SELECT count(*) FROM movements WHERE kind=\'redeem\') AS redemptions'),
       ]);
-      return json(res,200,{cards:cards.rows,movements:movements.rows,pending:pending.rows.length,totals:totals.rows[0]});
+      return json(res,200,{cards:cards.rows.map(publicCard),movements:movements.rows,pending:pending.rows.length,totals:totals.rows[0]});
     }
     if (method==='POST' && path==='/api/announcement') {
       if (!apple && !google) fail(503,'Configurá un proveedor Wallet antes de enviar avisos');

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 
-export function openDemo(schema) {
+export function openDemo(schema,loyaltyColumns) {
   mkdirSync('.demo',{recursive:true});
   const db=new DatabaseSync('.demo/fidelity.sqlite');
   db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
@@ -15,6 +15,12 @@ export function openDemo(schema) {
       db.exec('ALTER TABLE cards ADD COLUMN dni_digest text');
     }
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS cards_dni_unique ON cards(dni_digest)');
+    for (const [table,columns] of Object.entries(loyaltyColumns)) {
+      const existing=db.prepare(`PRAGMA table_info(${table})`).all();
+      for (const [column,definition] of Object.entries(columns)) {
+        if (!existing.some(field=>field.name===column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

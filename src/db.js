@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, hits integer NO
 CREATE SEQUENCE IF NOT EXISTS pass_revision START 2;
 `;
 
+export const loyaltyColumns = {
+  cards:{profile_sealed:'text', cycle_started_at:'timestamptz', redeemed_mask:'integer NOT NULL DEFAULT 0'},
+  movements:{reward_level:'integer'},
+};
+
 let ready;
 async function connect() {
   if (process.env.DATABASE_URL) {
@@ -35,6 +40,11 @@ async function connect() {
       await client.query('ALTER TABLE cards ADD COLUMN IF NOT EXISTS dni_digest text');
       await client.query('CREATE UNIQUE INDEX IF NOT EXISTS cards_dni_unique ON cards(dni_digest)');
       await client.query("ALTER TABLE movements ADD COLUMN IF NOT EXISTS amount_cents bigint CHECK (amount_cents > 0)");
+      for (const [table,columns] of Object.entries(loyaltyColumns)) {
+        for (const [column,definition] of Object.entries(columns)) {
+          await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${definition}`);
+        }
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -45,7 +55,7 @@ async function connect() {
   }
   if (!demo) throw new Error('DATABASE_URL requerida');
   const { openDemo } = await import('./demo-db.js');
-  return openDemo(schema);
+  return openDemo(schema,loyaltyColumns);
 }
 function db() {
   ready ??= connect().catch(error => { ready = undefined; throw error; });

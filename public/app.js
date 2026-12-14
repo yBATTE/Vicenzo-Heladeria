@@ -25,29 +25,58 @@ function form(id,run,output='status'){
   };
 }
 function show(message,id='status'){if(read(id)) read(id).textContent=message;}
+function identityFields(name=''){
+  return `<label>DNI<input name="dni" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="12345678" required></label>
+  <label>Nombre y apellido<input name="name" autocomplete="name" maxlength="80" value="${e(name)}" required></label>
+  <label>Celular con código de área<input name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="11 2345 6789" required></label>`;
+}
+const shortDate=value=>new Intl.DateTimeFormat('es-AR',{dateStyle:'medium',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(value));
+function milestones(rewards){
+  return `<div class="milestones">${rewards.map(reward=>`<div class="milestone ${e(reward.status || '')}">
+  <span>${reward.level} sellos</span><strong>${e(reward.label)}</strong>
+  ${reward.status==='available'?'<small>Disponible</small>':reward.status==='redeemed'?'<small>Canjeado</small>':''}
+  </div>`).join('')}</div>`;
+}
 function join(){
-  app.innerHTML=`<section class="narrow"><div class="welcome"><h1>Tu club de<br><i>fidelidad</i></h1>
-  <p>Juntá un sello con cada compra acreditada y canjeá tu premio al llegar a ${settings.goal}.</p></div>
-  <form class="box" id="join"><h2>Creá tu tarjeta</h2><label>DNI<input name="dni" type="text" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="Ingresá tu DNI" required></label>
-  <p>Usamos tu DNI para emitir una sola tarjeta por persona.</p>
+  app.innerHTML=`<section class="narrow stack">
+  <div class="card vicenzo-card"><h1>Club Vicenzo</h1>
+  <p>Sumá un sello por compra superior a ${ars.format(settings.minimumCents/100)}. Tenés ${settings.validityDays} días desde el primer sello para canjear.</p>
+  ${milestones(settings.rewards)}</div>
+  <form class="box" id="join"><h2>Creá tu tarjeta</h2>${identityFields()}
   <button>Obtener mi tarjeta</button><output id="status" aria-live="polite"></output></form></section>`;
   form('join',async values=>{
-    const created=await api('/cards',{dni:values.dni});
+    const created=await api('/cards',values);
     location.replace('/?tarjeta='+created.id);
   });
 }
+function stampGrid(card){
+  const labels={3:'10%',6:'15%',10:'½ kg'};
+  return `<div class="stamp-grid reward-stamps" role="list" aria-label="Sellos: ${card.balance} de ${settings.goal}">${Array.from({length:settings.goal},(_,index)=>{
+    const level=index+1;
+    const reward=card.rewards.find(item=>item.level===level);
+    const earned=level<=card.balance;
+    const label='Sello '+level+(earned?', acreditado':', pendiente')+(reward?', '+reward.label:'');
+    return `<span role="listitem" aria-label="${e(label)}" class="stamp ${earned?'filled':''} ${reward?'reward-stamp':''}">${labels[level] || ''}</span>`;
+  }).join('')}</div>`;
+}
 function customer(card){
   localStorage.setItem('heladeria-card',card.id);
-  const balance=Math.min(card.balance,settings.goal);
-  app.innerHTML=`<section class="narrow stack">${settings.apple?`<section class="box stack"><h2>Guardá tu tarjeta en el iPhone</h2><a class="button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a></section>`:''}<section class="card"><h2>Tu tarjeta de sellos</h2>
-  <p>${card.alias?'Hola, '+e(card.alias)+' · ':''}${card.balance} sellos acumulados</p>
-  <div class="stamp-grid" aria-hidden="true">${Array.from({length:Math.min(settings.goal,16)},(_,i)=>`<span class="stamp ${i<balance?'filled':''}">${i<balance?'✓':'·'}</span>`).join('')}</div>
-  <strong>${card.balance>=settings.goal?'Ya podés canjear tu premio':settings.goal-card.balance+' sellos para tu próximo premio'}</strong><p>${e(settings.reward)}</p></section>
+  app.innerHTML=`<section class="narrow stack">
+  <section class="card vicenzo-card">
+    <h1>Club Vicenzo</h1>
+    ${card.alias?`<p class="card-holder">${e(card.alias)}</p>`:''}
+    <div class="card-balance"><strong>${card.balance} / ${settings.goal}</strong> sellos</div>
+    ${stampGrid(card)}
+    <p>${card.expiresAt?'Válido hasta el '+shortDate(card.expiresAt):card.expired?'El ciclo venció. Tu próxima compra válida inicia uno nuevo.':'Tu ciclo de 60 días empieza con el primer sello.'}</p>
+    ${milestones(card.rewards)}
+  </section>
+  ${!card.profileComplete?`<form class="box" id="profile"><h2>Completá los datos del titular</h2>${identityFields(card.alias)}<button>Guardar datos</button><output id="profile-status" aria-live="polite"></output></form>`:''}
   <div class="box center"><h2>Mostrá este QR en caja</h2><img class="qr" src="/api/card/${card.id}/qr" alt="QR de tu tarjeta"><p class="code">${e(card.code)}</p>
-  <div class="row">
+  <div class="row">${settings.apple?`<a class="button wallet-button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a>`:''}
   ${settings.google?`<a class="button" href="/api/card/${card.id}/google">Añadir a Google Wallet</a>`:''}
   <button class="secondary" id="refresh">Actualizar saldo</button></div></div>
   <div class="box"><label class="check"><input type="checkbox" id="consent" ${card.consent?'checked':''}> Recibir novedades en Wallet</label><output id="status" aria-live="polite"></output></div></section>`;
+  if(read('profile')) form('profile',async values=>customer(await api('/card/'+card.id+'/profile',values)),'profile-status');
   read('refresh').onclick=async()=>{try{customer(await api('/card/'+card.id));}catch(error){show(error.message);}};
   read('consent').onchange=async event=>{
     const input=event.target; input.disabled=true;
@@ -80,23 +109,25 @@ async function lookup(code){
   drawSelected();
 }
 function drawSelected(message=''){
-  read('selected').innerHTML=`<h2>${e(selected.alias || selected.code)}</h2><p>${selected.balance} sellos · ${Math.floor(selected.balance/settings.goal)} premios disponibles</p>
-  <form id="movement"><label>Monto de la compra (ARS)<input name="amount" inputmode="decimal" placeholder="Ej. 4500" maxlength="13" required></label>
-  <button>Acreditar 1 sello</button></form><button class="secondary spaced" id="redeem" ${selected.balance<settings.goal?'disabled':''}>Canjear premio</button>
+  const available=selected.rewards.filter(reward=>reward.status==='available');
+  read('selected').innerHTML=`<h2>${e(selected.alias || selected.code)}</h2><p>${selected.balance} / ${settings.goal} sellos${selected.expiresAt?' · Vence el '+shortDate(selected.expiresAt):''}</p>
+  <form id="movement"><label>Monto de la compra (ARS)<input name="amount" inputmode="decimal" placeholder="Ej. 6500" maxlength="13" required></label>
+  <button>Acreditar 1 sello</button></form>
+  ${available.length?`<form id="redeem" class="spaced"><label>Premio disponible<select name="rewardLevel">
+    ${available.map(reward=>`<option value="${reward.level}">${e(reward.label)}</option>`).join('')}
+    </select></label><button class="secondary">Registrar canje</button></form>`:''}
   <output id="movement-status" aria-live="polite"></output>`;
   show(message,'movement-status');
   form('movement',values=>move('credit',values.amount),'movement-status');
-  read('redeem').onclick=async event=>{
-    if(!confirm('¿Confirmás el canje por '+settings.reward+'?')) return;
-    event.target.disabled=true;
-    try{await move('redeem');}catch(error){show(error.message,'movement-status');}
-    finally{event.target.disabled=false;}
-  };
+  if(read('redeem')) form('redeem',async values=>{
+    const reward=available.find(item=>item.level===Number(values.rewardLevel));
+    if(confirm('¿Confirmás el canje de '+reward.label+'?')) await move('redeem',undefined,reward.level);
+  },'movement-status');
 }
-async function move(kind,amount){
-  const key=selected.id+'|'+kind+'|'+(amount || '');
+async function move(kind,amount,rewardLevel){
+  const key=selected.id+'|'+kind+'|'+(amount || rewardLevel);
   if(movementId?.key!==key) movementId={key,id:crypto.randomUUID()};
-  const result=await api('/movement',{id:movementId.id,cardId:selected.id,kind,amount});
+  const result=await api('/movement',{id:movementId.id,cardId:selected.id,kind,amount,rewardLevel});
   movementId=null;
   selected=result.card;
   drawSelected((kind==='credit'?'Sello acreditado.':'Canje registrado.')+(result.synced?'':' Actualización de Wallet pendiente.'));
@@ -143,7 +174,7 @@ async function loadAdmin(q=''){
   ${data.pending?'<button class="secondary spaced" id="retry">Reintentar sincronizaciones</button>':''}
   <output id="admin-status" aria-live="polite"></output>
   <h2 class="spaced">Últimos movimientos</h2><div class="scroll"><table><thead><tr><th>Fecha</th><th>Tarjeta</th><th>Operación</th><th>Monto</th><th>Usuario</th></tr></thead><tbody>
-  ${data.movements.map(item=>`<tr><td>${date(item.created_at)}</td><td>${e(item.alias || item.code)}</td><td>${item.delta>0?'Sello':'Canje'}</td><td>${item.amount_cents == null ? '—' : ars.format(Number(item.amount_cents)/100)}</td><td>${e(item.staff)}</td></tr>`).join('')}</tbody></table></div>`;
+  ${data.movements.map(item=>`<tr><td>${date(item.created_at)}</td><td>${e(item.alias || item.code)}</td><td>${item.kind==='credit'?'Sello':e(settings.rewards.find(reward=>reward.level===item.reward_level)?.label || 'Canje')}</td><td>${item.amount_cents == null ? '—' : ars.format(Number(item.amount_cents)/100)}</td><td>${e(item.staff)}</td></tr>`).join('')}</tbody></table></div>`;
   form('search',values=>loadAdmin(values.q),'admin-status');
   if(read('announcement')) form('announcement',async values=>{
     if(!confirm('¿Enviar este aviso al cliente elegido?')) return;
