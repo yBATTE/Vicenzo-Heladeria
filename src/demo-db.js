@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 
 export function openDemo(schema,loyaltyColumns) {
   mkdirSync('.demo',{recursive:true});
   const db=new DatabaseSync('.demo/fidelity.sqlite');
+  db.function('gen_random_uuid',()=>randomUUID());
   db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
   db.exec(schema.replace(/CREATE SEQUENCE[^;]+;/,'').replaceAll('DEFAULT now()', "DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))"));
   db.exec('BEGIN IMMEDIATE');

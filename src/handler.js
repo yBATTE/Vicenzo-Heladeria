@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { demo, query, transaction } from './db.js';
 import { apple, google, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
+import { listCampaigns, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
 import { dniKey, minimumCents, validityDays, rewards, progress, publicCard, sealProfile } from './loyalty.js';
 
 const require = createRequire(import.meta.url);
@@ -168,6 +169,12 @@ export default async function handler(req,res) {
       const asset=require.resolve('html5-qrcode/html5-qrcode.min.js');
       return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(await readFile(asset));
     }
+    if (method==='GET' && path==='/api/cron/notifications') {
+      const cronSecret=process.env.CRON_SECRET || '';
+      if (cronSecret.length<32 || !equal(req.headers.authorization || '', 'Bearer '+cronSecret)) fail(401,'Acceso inválido');
+      if (!apple) return json(res,200,{processed:0});
+      return json(res,200,{processed:await runCampaigns()});
+    }
     if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google,demo});
     if (method==='POST' && path==='/api/cards') {
       await limit(req,'register',30);
@@ -283,6 +290,38 @@ h1{font:3rem Georgia,serif;margin:.5rem 0}p{margin:.8rem 0}img{display:block;wid
         query('SELECT (SELECT count(*) FROM cards) AS cards,(SELECT count(*) FROM movements WHERE kind=\'credit\') AS credits,(SELECT count(*) FROM movements WHERE kind=\'redeem\') AS redemptions'),
       ]);
       return json(res,200,{cards:cards.rows.map(publicCard),movements:movements.rows,pending:pending.rows.length,totals:totals.rows[0]});
+    }
+    if (method==='GET' && path==='/api/admin/campaigns') return json(res,200,await listCampaigns());
+    if (method==='POST' && path==='/api/admin/campaigns') {
+      if (!apple) fail(503,'Configurá Apple Wallet antes de crear una campaña');
+      const input=await body(req);
+      const title=field(input.title,50,'Título');
+      const message=field(input.message,150,'Mensaje');
+      const {mode,id}=input;
+      if (!uuid(id)) fail(400,'Identificador de campaña inválido');
+      if (!['now','once','daily','weekly'].includes(mode)) fail(400,'Frecuencia inválida');
+      const now=Date.now();
+      let when=now;
+      if (mode!=='now') {
+        const local=field(input.start,16,'Fecha y hora');
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) fail(400,'Ingresá la fecha y hora del primer envío');
+        when=Date.parse(local+'-03:00');
+        if (!Number.isFinite(when) || new Date(when-10800000).toISOString().slice(0,16)!==local || when<=now) {
+          fail(400,'Elegí una fecha y hora futuras de Argentina');
+        }
+      }
+      const campaign=await saveCampaign({id,title,message,mode,nextAt:new Date(when).toISOString(),user:actor.user});
+      return json(res,202,{campaign,processed:mode==='now'?await runCampaigns():0});
+    }
+    if (method==='POST' && path==='/api/admin/campaign-status') {
+      const {id,paused}=await body(req);
+      if (!uuid(id) || typeof paused!=='boolean') fail(400,'Campaña inválida');
+      if (!(await setCampaignPaused(id,paused))) fail(404,'Campaña sin próximos envíos');
+      return json(res,200,{});
+    }
+    if (method==='POST' && path==='/api/admin/campaign-process') {
+      if (!apple) fail(503,'Apple Wallet pendiente de configurar');
+      return json(res,200,{processed:await runCampaigns()});
     }
     if (method==='POST' && path==='/api/announcement') {
       if (!apple && !google) fail(503,'Configurá un proveedor Wallet antes de enviar avisos');

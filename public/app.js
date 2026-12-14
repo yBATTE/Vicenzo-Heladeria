@@ -1,6 +1,6 @@
 const app=document.querySelector('#app');
 const params=new URLSearchParams(location.search);
-let settings, actor, selected, scanner, movementId;
+let settings, actor, selected, scanner, movementId, campaignDraft;
 const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const e=escapeHTML;
 const read=id=>document.getElementById(id);
@@ -93,15 +93,38 @@ function login(){
   form('login',async values=>{actor=await api('/login',values);panel();});
 }
 function panel(){
-  app.innerHTML=`<div class="row panel-title"><div><h1>Panel de caja</h1><p>${e(actor.user)}</p></div><button class="secondary" id="logout">Salir</button></div>
-  <div class="grid"><section class="box stack"><h2>Identificar cliente</h2><button id="scan">Escanear QR</button><div id="reader"></div>
+  const isAdmin=actor.role==='admin';
+  app.innerHTML=`<div class="row panel-title"><div><h1>${isAdmin?'Administración':'Panel de caja'}</h1><p>Club Vicenzo · ${e(actor.user)}</p></div><button class="secondary" id="logout">Salir</button></div>
+  ${isAdmin?`<nav class="row admin-nav" aria-label="Secciones de administración">
+    <button type="button" data-section="checkout" aria-pressed="false">Caja</button>
+    <button type="button" data-section="admin" aria-pressed="true">Clientes</button>
+    <button type="button" data-section="notifications" aria-pressed="false">Notificaciones</button></nav>
+    <output class="panel-status" id="panel-status" aria-live="polite"></output>`:''}
+  <div class="grid" id="checkout" ${isAdmin?'hidden':''}><section class="box stack"><h2>Identificar cliente</h2><button id="scan">Escanear QR</button><div id="reader"></div>
   <form id="lookup"><label>Código de tarjeta<input name="code" placeholder="HEL-…" maxlength="40" required></label><button class="secondary">Buscar tarjeta</button></form>
   <output id="status" aria-live="polite"></output></section><section class="box" id="selected"><h2>Tarjeta del cliente</h2><p>Escaneá un QR o ingresá el código para consultar los sellos.</p></section></div>
-  ${actor.role==='admin'?'<section class="box spaced" id="admin"></section>':''}`;
+  ${isAdmin?'<section class="box" id="admin"></section><section id="notifications" hidden></section>':''}`;
   form('lookup',values=>lookup(values.code));
   read('scan').onclick=toggleScan;
   read('logout').onclick=async()=>{try{await stopScanner();await api('/logout',{});selected=null;login();}catch(error){show(error.message);}};
-  if(actor.role==='admin') loadAdmin().catch(error=>show(error.message));
+  if(isAdmin){
+    const tabs=[...app.querySelectorAll('[data-section]')];
+    for(const tab of tabs) tab.onclick=async()=>{
+      const target=tab.dataset.section;
+      show('','panel-status');
+      try{
+        if(target!=='checkout') await stopScanner();
+        for(const item of tabs){
+          const active=item===tab;
+          item.setAttribute('aria-pressed',String(active));
+          read(item.dataset.section).hidden=!active;
+        }
+        if(target==='admin') await loadAdmin();
+        if(target==='notifications') await loadCampaigns();
+      }catch(error){show(error.message,'panel-status');}
+    };
+    loadAdmin().catch(error=>show(error.message,'panel-status'));
+  }
 }
 async function lookup(code){
   selected=await api('/lookup?code='+encodeURIComponent(code));
@@ -164,7 +187,10 @@ async function loadAdmin(q=''){
   const data=await api('/admin?q='+encodeURIComponent(q));
   const section=read('admin');
   if(!section) return;
-  section.innerHTML=`<h2>Administración</h2><p>${data.totals.cards} tarjetas · ${data.totals.credits} sellos acreditados · ${data.totals.redemptions} canjes</p>
+  section.innerHTML=`<h2>Clientes y actividad</h2>
+  <div class="admin-kpis"><div><strong>${data.totals.cards}</strong><span>Tarjetas</span></div>
+  <div><strong>${data.totals.credits}</strong><span>Sellos acreditados</span></div>
+  <div><strong>${data.totals.redemptions}</strong><span>Canjes registrados</span></div></div>
   <div class="row"><a class="button secondary" href="/api/admin/store-poster" target="_blank" rel="noopener">Abrir cartel con QR de alta</a></div>
   <form id="search"><label>Buscar clientes<input name="q" value="${e(q)}" maxlength="60" placeholder="Nombre o código"></label><button class="secondary">Buscar</button></form>
   <div class="scroll spaced"><table><thead><tr><th>Cliente</th><th>Código</th><th>Sellos</th><th>Avisos</th></tr></thead><tbody>
@@ -187,6 +213,78 @@ async function loadAdmin(q=''){
     event.target.disabled=true;
     try{const result=await api('/retry',{});await loadAdmin(q);show(result.processed+' actualizaciones procesadas.','admin-status');}
     catch(error){show(error.message,'admin-status');event.target.disabled=false;}
+  };
+}
+
+const campaignModes={now:'En el momento',once:'Una vez',daily:'Diaria',weekly:'Semanal'};
+async function loadCampaigns(message=''){
+  const data=await api('/admin/campaigns');
+  const section=read('notifications');
+  if(!section || section.hidden) return;
+  const pending=data.runs.reduce((sum,run)=>sum+Number(run.pending),0);
+  section.innerHTML=`<div class="grid campaign-grid">
+    <section class="box stack">
+      <div><h2>Nueva notificación</h2><p>Apple Wallet · <strong>${data.audience}</strong> tarjetas con pase registrado y avisos aceptados.</p></div>
+      ${settings.apple?`<form id="new-campaign">
+        <label>Título<input name="title" required maxlength="50" placeholder="Ej. Hoy hay un sabor nuevo"></label>
+        <label>Mensaje<textarea name="message" required maxlength="150" rows="3"></textarea></label>
+        <label>Cuándo enviar<select name="mode" id="campaign-mode">
+          ${Object.entries(campaignModes).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}
+        </select></label>
+        <label id="campaign-datetime" hidden>Primer envío · hora argentina<input type="datetime-local" name="start" id="campaign-start" disabled></label>
+        <button id="campaign-submit">Enviar ahora</button>
+        </form>`:'<p>Configurá Apple Wallet para enviar campañas.</p>'}
+      ${data.cronConfigured?'':'<p class="notice">Para ejecutar programaciones automáticamente falta cargar CRON_SECRET y desplegar.</p>'}
+      <output id="campaign-status" aria-live="polite"></output>
+    </section>
+    <section class="box stack">
+      <div><h2>Programación</h2><p>${pending} entregas pendientes en el historial.</p></div>
+      <div class="row"><button class="secondary" id="process-campaigns" ${settings.apple?'':'disabled'}>Procesar avisos pendientes</button></div>
+      <div class="campaign-list">${data.campaigns.length?data.campaigns.map(campaign=>`<article>
+        <strong>${e(campaign.title)}</strong><p>${e(campaign.message)}</p>
+        <span>${campaignModes[campaign.mode]} · ${campaign.next_at?(campaign.paused?'Pausada · '+date(campaign.next_at):'Próximo envío '+date(campaign.next_at)):'Sin próximas ejecuciones'}</span>
+        ${campaign.next_at?`<button type="button" class="secondary" data-campaign="${campaign.id}" data-pause="${!campaign.paused}">${campaign.paused?'Reanudar':'Pausar'}</button>`:''}
+        </article>`).join(''):'<p>Todavía no hay campañas.</p>'}</div>
+    </section></div>
+    <section class="box spaced">
+      <h2>Historial de envíos</h2>
+      <p>«Aceptados» indica que Apple recibió el aviso para al menos un dispositivo de esa tarjeta.</p>
+      ${data.runs.length?`<div class="scroll"><table><thead><tr><th>Fecha prevista</th><th>Campaña</th><th>Tarjetas</th><th>Aceptados</th><th>Pendientes</th><th>Omitidos</th><th>Fallidos</th></tr></thead>
+      <tbody>${data.runs.map(run=>`<tr><td>${date(run.scheduled_at)}</td><td>${e(run.title)}</td><td>${run.recipients}</td><td>${run.sent}</td><td>${run.pending}</td><td>${run.skipped}</td><td>${run.failed}</td></tr>`).join('')}</tbody></table></div>`:'<p>Todavía no hubo envíos.</p>'}
+    </section>`;
+  show(message,'campaign-status');
+  if(read('new-campaign')){
+    read('campaign-mode').onchange=event=>{
+      const planned=event.target.value!=='now';
+      read('campaign-datetime').hidden=!planned;
+      read('campaign-start').disabled=!planned;
+      read('campaign-start').required=planned;
+      read('campaign-submit').textContent=planned?'Programar aviso':'Enviar ahora';
+    };
+    form('new-campaign',async values=>{
+      const prompt=values.mode==='now'?`¿Enviar el aviso a las ${data.audience} tarjetas habilitadas actualmente?`:'¿Confirmás esta programación para todas las tarjetas habilitadas al momento del envío?';
+      if(!confirm(prompt)) return;
+      const key=JSON.stringify(values);
+      if(campaignDraft?.key!==key) campaignDraft={id:crypto.randomUUID(),key};
+      await api('/admin/campaigns',{...values,id:campaignDraft.id});
+      campaignDraft=null;
+      await loadCampaigns(values.mode==='now'?'Campaña registrada. Consultá el resultado en el historial.':'Programación guardada.');
+    },'campaign-status');
+  }
+  for(const button of section.querySelectorAll('[data-campaign]')) button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      await api('/admin/campaign-status',{id:button.dataset.campaign,paused:button.dataset.pause==='true'});
+      await loadCampaigns(button.dataset.pause==='true'?'Próximos envíos pausados.':'Programación reanudada.');
+    }catch(error){show(error.message,'campaign-status');button.disabled=false;}
+  };
+  read('process-campaigns').onclick=async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{
+      const result=await api('/admin/campaign-process',{});
+      await loadCampaigns(`${result.processed} entregas procesadas en esta ejecución.`);
+    }catch(error){show(error.message,'campaign-status');button.disabled=false;}
   };
 }
 

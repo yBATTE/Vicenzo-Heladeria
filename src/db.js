@@ -19,6 +19,26 @@ CREATE TABLE IF NOT EXISTS jobs (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, hits integer NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS campaigns (
+ id uuid PRIMARY KEY, title text NOT NULL, message text NOT NULL,
+ mode text NOT NULL CHECK (mode IN ('now','once','daily','weekly')),
+ next_at text, paused boolean NOT NULL DEFAULT false,
+ created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS campaign_runs (
+ id uuid PRIMARY KEY, campaign_id uuid NOT NULL REFERENCES campaigns(id),
+ scheduled_at text NOT NULL, UNIQUE(campaign_id, scheduled_at)
+);
+CREATE TABLE IF NOT EXISTS campaign_deliveries (
+ id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES campaign_runs(id),
+ card_id uuid NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+ state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','processing','sent','skipped','failed')),
+ ready_at text NOT NULL, lease_until text, attempts integer NOT NULL DEFAULT 0,
+ UNIQUE(run_id, card_id)
+);
+CREATE INDEX IF NOT EXISTS campaign_deliveries_card_state ON campaign_deliveries(card_id,state);
+CREATE INDEX IF NOT EXISTS campaign_deliveries_queue ON campaign_deliveries(state,ready_at);
+CREATE INDEX IF NOT EXISTS campaign_next ON campaigns(paused,next_at);
 CREATE SEQUENCE IF NOT EXISTS pass_revision START 2;
 `;
 

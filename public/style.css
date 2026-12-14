@@ -21,3 +21,16 @@ main{width:min(100% - 2rem,980px);margin:clamp(2rem,7vw,5rem) auto;flex:1}.narro
 .vicenzo-card .reward-stamps .reward-stamp{border-color:#b49b7d;font-size:clamp(.7rem,3vw,.9rem)}
 .vicenzo-card .reward-stamps .filled{background:#e5d6bf;border-color:#e5d6bf;color:#211a17}
 .vicenzo-card:has(.reward-stamps){background:#211a17;border-color:#78614b}
+
+main [hidden]{display:none!important}
+.admin-nav{margin:0 0 1rem;border-bottom:1px solid var(--line);padding-bottom:.7rem}
+.admin-nav button{background:#f0dfd2;color:var(--ink)}
+.admin-nav button[aria-pressed=true]{background:var(--ink);color:#fff}
+.admin-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;margin:1rem 0}
+.admin-kpis>div{display:grid;gap:.3rem;padding:.8rem;border:1px solid var(--line);border-radius:12px;background:#f9eee4}
+.admin-kpis strong{font-size:1.5rem;line-height:1}.admin-kpis span{font-size:.82rem}
+.campaign-grid{align-items:start}
+.campaign-list{display:grid;gap:.65rem}
+.campaign-list article{display:grid;gap:.4rem;padding:.7rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.campaign-list p,.campaign-list span,.notice{font-size:.88rem;margin:0;color:var(--muted)}
+.campaign-list button{justify-self:start}

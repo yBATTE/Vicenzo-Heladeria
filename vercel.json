@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "crons": [{ "path": "/api/cron/notifications", "schedule": "0 12 * * *" }],
   "builds": [
     { "src": "public/**", "use": "@vercel/static" },
     { "src": "api/handler.js", "use": "@vercel/node", "config": { "includeFiles": ["node_modules/html5-qrcode/html5-qrcode.min.js", "src/wallet-art/**"] } }

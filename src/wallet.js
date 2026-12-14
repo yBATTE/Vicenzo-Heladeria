@@ -1,7 +1,7 @@
 import { createSign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:http2';
-import { query } from './db.js';
+import { query, transaction } from './db.js';
 import { apple, google, brand, goal, origin } from './config.js';
 
 import { openProfile, progress } from './loyalty.js';
@@ -97,6 +97,27 @@ function push(token) {
     });
     request.end('{}');
   });
+}
+
+export async function deliverCampaign(cardId,announcement) {
+  if (!apple) throw new Error('Apple Wallet pendiente de configurar');
+  const tokens=await transaction(async db=>{
+    const {rows:[card]}=await db.query('SELECT consent FROM cards WHERE id=$1 FOR UPDATE',[cardId]);
+    if (!card?.consent) return [];
+    const {rows}=await db.query('SELECT DISTINCT token FROM devices WHERE card_id=$1',[cardId]);
+    if (!rows.length) return [];
+    await db.query('SELECT pg_advisory_xact_lock(37823912)');
+    await db.query("UPDATE cards SET announcement=$2,revision=nextval('pass_revision') WHERE id=$1",[cardId,announcement]);
+    return rows;
+  });
+  const results=await Promise.allSettled(tokens.map(async ({token})=>{
+    const status=await push(token);
+    if (status===410) await query('DELETE FROM devices WHERE token=$1',[token]);
+    return status;
+  }));
+  if (results.some(result=>result.status==='fulfilled' && result.value===200)) return 'sent';
+  if (results.some(result=>result.status==='rejected')) throw new Error('APNs pendiente');
+  return 'skipped';
 }
 
 export async function processJob(jobId) {

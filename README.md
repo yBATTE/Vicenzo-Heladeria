@@ -43,3 +43,14 @@ Creá un emisor y una clase Loyalty aprobada con marca, logo y nombre del progra
 Un sello o canje sincroniza el saldo. Un aviso voluntario usa los mensajes de Google Wallet o el campo de novedades del pase Apple. Si un proveedor falla, el movimiento queda grabado y administración puede volver a procesar las actualizaciones pendientes. El estado del panel refleja el procesamiento técnico y la entrega visible depende de Wallet. [Límites de avisos de Google Wallet](https://developers.google.com/wallet/retail/loyalty-cards/use-cases/trigger-push-notifications)
 
 El enlace de una tarjeta funciona como acceso del cliente a su saldo. Debe conservarse en el navegador o compartirse solo con el titular. Los avisos promocionales se habilitan desde la tarjeta después del alta. Toda la prueba de SQLite y los datos de caja quedan fuera del paquete.
+
+
+## Campañas de Apple Wallet
+
+En Administración → Notificaciones podés enviar de inmediato, elegir una fecha y hora para un solo envío o repetirlo a diario o semanalmente. La fecha y hora se cargan en hora argentina. La audiencia se calcula para cada ejecución y requiere que la tarjeta tenga un dispositivo Apple registrado y que el cliente haya aceptado novedades. Si se retira el consentimiento antes del envío, el aviso se omite. El historial cuenta tarjetas, no dispositivos. «Aceptados» significa que APNs aceptó la solicitud para al menos un dispositivo de esa tarjeta. La alerta visible depende de la configuración de Wallet y de que el dispositivo descargue el pase actualizado.
+
+Para activar la automatización, generá un secreto aleatorio de al menos 32 caracteres, cargalo como `CRON_SECRET` en Production y hacé un redeploy. El cron incluido revisa la cola una vez por día, entre las 09:00 y las 09:59 de Argentina en Hobby. Una programación que vence después de esa revisión queda para el próximo turno. El panel permite procesar manualmente lo que ya está vencido. Si se pierden varias ocurrencias de una recurrencia, se procesa solo la última para evitar una seguidilla de avisos.
+
+Para una revisión automática más frecuente, con Vercel Pro se puede cambiar la expresión a `*/5 * * * *` en `vercel.json`. Otra opción es usar un programador externo que llame `GET /api/cron/notifications` con `Authorization: Bearer <CRON_SECRET>`. Conservá ese secreto en el programador. El cron procesa lotes y deja lo pendiente para la próxima ejecución o para el procesamiento manual. Los fallos transitorios se reintentan hasta tres intentos. Pausar una campaña detiene las siguientes ejecuciones; el lote ya formado sigue su procesamiento.
+
+Cuando Google Wallet esté configurado, los avisos individuales siguen usando la integración existente. Las campañas masivas de esta versión usan los dispositivos registrados en Apple Wallet.
