@@ -2,7 +2,7 @@
 
 El QR del mostrador abre el alta. El cliente completa DNI, nombre y apellido, y celular. Cada DNI tiene una tarjeta y el QR personal permite acreditar compras en caja. Apple Wallet muestra el nombre y el DNI del titular; el celular queda cifrado junto con el DNI en la base.
 
-Cada compra de más de ARS 6.000 acredita un sello. Los hitos son 3 sellos para 10% de descuento, 6 para 15% y 10 para medio kilo gratis. El ciclo dura 60 días desde el primer sello. Cada hito se canjea una vez por ciclo sin descontar sellos. Tras canjear los tres premios o vencer el período, la siguiente compra válida inaugura otro ciclo. Caja registra el monto, el hito canjeado y el usuario responsable.
+Cada compra de ARS 6.000 o más acredita un sello. Los hitos son 3 sellos para 10% de descuento, 6 para 15% y 10 para medio kilo gratis. El ciclo dura 60 días desde el primer sello. Cada hito se canjea una vez por ciclo sin descontar sellos. Tras canjear los tres premios o vencer el período, la siguiente compra válida inaugura otro ciclo. Caja registra el monto, el hito canjeado y el usuario responsable.
 
 ## Prueba local
 
@@ -21,7 +21,7 @@ Abrí http://localhost:3000. El panel está en http://localhost:3000/?panel=1.
 | Caja | caja | demo-caja |
 | Administración | admin | demo-admin |
 
-Para probar el circuito, creá una tarjeta, buscala desde caja y acreditá una compra con su monto. Usá tres compras de más de ARS 6.000 para probar el primer canje. La demo guarda datos en SQLite dentro de `.demo`. Los botones Wallet aparecen cuando se configura su proveedor. La cámara necesita HTTPS o localhost, así que al probar desde otro teléfono usá una URL HTTPS.
+Para probar el circuito, creá una tarjeta, buscala desde caja y acreditá una compra con su monto. Usá tres compras de ARS 6.000 o más para probar el primer canje. La demo guarda datos en SQLite dentro de `.demo`. Los botones Wallet aparecen cuando se configura su proveedor. La cámara necesita HTTPS o localhost, así que al probar desde otro teléfono usá una URL HTTPS.
 
 ## Despliegue para el local
 

@@ -72,7 +72,7 @@ export async function applePass(card) {
     pass.auxiliaryFields.push({key:'expiry',label:'VÁLIDO HASTA',value:dates.format(new Date(state.expiresAt))});
   }
   pass.backFields.push(
-    {key:'rules',label:'Cómo sumar y canjear',value:'Un sello por compra superior a $6.000. 3 sellos: 10% de descuento. 6 sellos: 15%. 10 sellos: 1/2 kg gratis. Cada premio se canjea una vez por ciclo. El ciclo dura 60 días desde el primer sello.'},
+    {key:'rules',label:'Cómo sumar y canjear',value:'Un sello por compra de $6.000 o más. 3 sellos: 10% de descuento. 6 sellos: 15%. 10 sellos: 1/2 kg gratis. Cada premio se canjea una vez por ciclo. El ciclo dura 60 días desde el primer sello.'},
     {key:'website',label:'Tarjeta web',value:origin+'/?tarjeta='+card.id},
   );
   pass.backFields.push({key:'news',label:'Novedades',value:card.announcement || 'Bienvenido al club',changeMessage:'%@'});

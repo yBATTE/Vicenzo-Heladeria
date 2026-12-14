@@ -51,7 +51,7 @@ function recoverCard(token){
 function join(){
   app.innerHTML=`<section class="narrow stack">
   <div class="card vicenzo-card"><h1>Club Vicenzo</h1>
-  <p>Sumá un sello por compra superior a ${ars.format(settings.minimumCents/100)}. Tenés ${settings.validityDays} días desde el primer sello para canjear.</p>
+  <p>Sumá un sello por compra de ${ars.format(settings.minimumCents/100)} o más. Tenés ${settings.validityDays} días desde el primer sello para canjear.</p>
   ${milestones(settings.rewards)}</div>
   <form class="box" id="join"><h2>Creá tu tarjeta</h2>${identityFields()}
   <label class="check"><input type="checkbox" name="promos" value="yes" checked> Quiero recibir promos de Vicenzo en Wallet</label>

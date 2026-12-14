@@ -165,7 +165,7 @@ async function credit(input, actor) {
     if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(amount)) fail(400,'Ingresá un monto en pesos sin separador de miles');
     const [pesos,centavos='']=amount.split(/[.,]/);
     amountCents=Number(pesos)*100+Number(centavos.padEnd(2,'0'));
-    if (amountCents<=minimumCents) fail(400,'La compra debe superar los $6.000 para sumar un sello');
+    if (amountCents<minimumCents) fail(400,'La compra debe ser de $6.000 o más para sumar un sello');
   }
   try {
     await transaction(async db => {
