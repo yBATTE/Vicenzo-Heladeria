@@ -1,6 +1,6 @@
 const app=document.querySelector('#app');
 const params=new URLSearchParams(location.search);
-let settings, actor, selected, scanner, movementId, campaignDraft;
+let settings, actor, selected, scanner, scannerStarting, scannerStopping, movementId, campaignDraft;
 const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const e=escapeHTML;
 const read=id=>document.getElementById(id);
@@ -137,36 +137,60 @@ function panel(){
     <button type="button" data-section="notifications" aria-pressed="false">Notificaciones</button>
     <button type="button" data-section="staff-users" aria-pressed="false">Usuarios de caja</button></nav>
     <output class="panel-status" id="panel-status" aria-live="polite"></output>`:''}
-  <div class="grid" id="checkout" ${isAdmin?'hidden':''}><section class="box stack"><h2>Identificar cliente</h2><button id="scan">Escanear QR</button><div id="reader"></div>
+  <div class="grid" id="checkout" data-admin-view ${isAdmin?'hidden':''}><section class="box stack"><h2>Identificar cliente</h2><button id="scan">Escanear QR</button><div id="reader"></div>
   <form id="lookup"><label>Código de tarjeta<input name="code" placeholder="HEL-…" maxlength="40" required></label><button class="secondary">Buscar tarjeta</button></form>
   <output id="status" aria-live="polite"></output></section><section class="box" id="selected"><h2>Tarjeta del cliente</h2><p>Escaneá un QR o ingresá el código para consultar los sellos.</p></section></div>
-  ${isAdmin?'<section class="box" id="admin"></section><section id="notifications" hidden></section><section id="staff-users" hidden></section>':''}`;
+  ${isAdmin?'<section class="box" id="admin" data-admin-view></section><section id="notifications" data-admin-view hidden></section><section id="staff-users" data-admin-view hidden></section>':''}`;
   form('lookup',values=>lookup(values.code));
   read('scan').onclick=toggleScan;
   if(read('change-own-password')) read('change-own-password').onclick=async()=>{
     try{await stopScanner();passwordPanel();}catch(error){show(error.message);}
   };
   read('logout').onclick=async()=>{try{await stopScanner();await api('/logout',{});selected=null;login();}catch(error){show(error.message);}};
-  if(isAdmin){
-    const tabs=[...app.querySelectorAll('[data-section]')];
-    for(const tab of tabs) tab.onclick=async()=>{
-      const target=tab.dataset.section;
-      show('','panel-status');
-      try{
-        if(target!=='checkout') await stopScanner();
-        for(const item of tabs){
-          const active=item===tab;
-          item.setAttribute('aria-pressed',String(active));
-          read(item.dataset.section).hidden=!active;
-        }
-        if(target==='admin') await loadAdmin();
-        if(target==='notifications') await loadCampaigns();
-        if(target==='staff-users') await loadStaff();
-      }catch(error){show(error.message,'panel-status');}
-    };
-    loadAdmin().catch(error=>show(error.message,'panel-status'));
-  }
+  if(isAdmin) connectAdminNavigation();
 }
+function connectAdminNavigation(){
+  const tabs=[...app.querySelectorAll('[data-section]')];
+  const views=new Map(tabs.map(tab=>[tab,read(tab.dataset.section)]));
+  const loaders={admin:loadAdmin,notifications:loadCampaigns,'staff-users':loadStaff};
+  const pending=new Map();
+  async function loadView(view){
+    const loader=loaders[view.id];
+    if(!loader || view.dataset.loaded==='true' || pending.has(view)) return;
+    if(!view.firstElementChild){
+      view.innerHTML='<div class="admin-loading" role="status"><span></span>Cargando sección…</div>';
+    }
+    view.setAttribute('aria-busy','true');
+    const task=loader();
+    pending.set(view,task);
+    try{
+      await task;
+      if(view.isConnected) view.dataset.loaded='true';
+    }catch(error){
+      if(view.isConnected && !view.hidden) show(error.message,'panel-status');
+      if(view.isConnected && !view.dataset.loaded) {
+        view.innerHTML='<p class="notice">No pudimos cargar esta sección. Volvé a tocar el menú para reintentar.</p>';
+      }
+    }finally{
+      pending.delete(view);
+      view.removeAttribute('aria-busy');
+    }
+  }
+  for(const [tab,view] of views){
+    tab.setAttribute('aria-controls',view.id);
+    tab.onclick=()=>{
+      show('','panel-status');
+      for(const [item,section] of views){
+        item.setAttribute('aria-pressed',String(item===tab));
+        section.hidden=item!==tab;
+      }
+      if(view.id!=='checkout') stopScanner().catch(error=>show(error.message,'panel-status'));
+      void loadView(view);
+    };
+  }
+  void loadView(read('admin'));
+}
+
 async function lookup(code){
   selected=await api('/lookup?code='+encodeURIComponent(code));
   movementId=null;
@@ -195,14 +219,20 @@ async function move(kind,amount,rewardLevel){
   movementId=null;
   selected=result.card;
   drawSelected((kind==='credit'?'Sello acreditado.':'Canje registrado.')+(result.synced?'':' Actualización de Wallet pendiente.'));
-  if(actor.role==='admin') loadAdmin().catch(error=>show(error.message));
+  if(actor.role==='admin' && read('admin')) delete read('admin').dataset.loaded;
 }
 async function stopScanner(){
+  if(scannerStopping) return scannerStopping;
   if(!scanner) return;
-  await scanner.stop();
-  scanner.clear();
-  scanner=null;
-  if(read('scan')) read('scan').textContent='Escanear QR';
+  const current=scanner;
+  scannerStopping=(async()=>{
+    if(scannerStarting && !(await scannerStarting.then(()=>true,()=>false))) return;
+    await current.stop();
+    current.clear();
+    if(scanner===current) scanner=null;
+    if(read('scan')) read('scan').textContent='Escanear QR';
+  })();
+  try{await scannerStopping;}finally{scannerStopping=null;}
 }
 async function toggleScan(){
   const button=read('scan');
@@ -213,16 +243,23 @@ async function toggleScan(){
       const script=document.createElement('script');script.src='/api/scanner.js';
       script.onload=resolve;script.onerror=()=>reject(new Error('No se pudo cargar la cámara'));document.head.append(script);
     });
+    if(!button.isConnected || read('checkout')?.hidden) return;
     scanner=new window.Html5Qrcode('reader',{formatsToSupport:[window.Html5QrcodeSupportedFormats.QR_CODE]});
     let scanning=false;
-    await scanner.start({facingMode:'environment'},{fps:8,qrbox:220},async code=>{
+    scannerStarting=scanner.start({facingMode:'environment'},{fps:8,qrbox:220},async code=>{
       if(scanning) return;
       scanning=true;
       try{await stopScanner();await lookup(code);}catch(error){show(error.message);}
     });
-    button.textContent='Cerrar cámara';
-  }catch{scanner=null;show('No pudimos abrir la cámara. Revisá el permiso o ingresá el código de la tarjeta.');}
-  finally{button.disabled=false;}
+    await scannerStarting;
+    if(scanner && !read('checkout')?.hidden) button.textContent='Cerrar cámara';
+  }catch{
+    scanner=null;
+    if(!read('checkout')?.hidden) show('No pudimos abrir la cámara. Revisá el permiso o ingresá el código de la tarjeta.');
+  }finally{
+    scannerStarting=null;
+    button.disabled=false;
+  }
 }
 function recoveryTarget(card){
   return `<p><strong>${e(card.alias || 'Tarjeta sin nombre')}</strong> · ${e(card.code)} · ${card.balance} sellos</p>
@@ -243,9 +280,10 @@ async function displayRecovery(cardId){
   read('recovery-qr').scrollIntoView({block:'nearest'});
 }
 async function loadAdmin(q=''){
-  const data=await api('/admin?q='+encodeURIComponent(q));
   const section=read('admin');
   if(!section) return;
+  const data=await api('/admin?q='+encodeURIComponent(q));
+  if(!section.isConnected) return;
   section.innerHTML=`<h2>Clientes y actividad</h2>
   <div class="admin-kpis"><div><strong>${data.totals.cards}</strong><span>Tarjetas</span></div>
   <div><strong>${data.totals.credits}</strong><span>Sellos acreditados</span></div>
@@ -295,10 +333,10 @@ async function loadAdmin(q=''){
 }
 
 async function loadStaff(temporary=null,message=''){
-  const {users}=await api('/admin/users');
   const section=read('staff-users');
-  if(!section || section.hidden) return;
-  const active=users.filter(user=>user.active).length;
+  if(!section) return;
+  const {users}=await api('/admin/users');
+  if(!section.isConnected) return;
   section.innerHTML=`<div class="grid campaign-grid">
     <section class="box stack">
       <h2>Crear usuario de caja</h2>
@@ -355,9 +393,10 @@ async function loadStaff(temporary=null,message=''){
 
 const campaignModes={now:'En el momento',once:'Una vez',daily:'Diaria',weekly:'Semanal'};
 async function loadCampaigns(message=''){
-  const data=await api('/admin/campaigns');
   const section=read('notifications');
-  if(!section || section.hidden) return;
+  if(!section) return;
+  const data=await api('/admin/campaigns');
+  if(!section.isConnected) return;
   const pending=data.runs.reduce((sum,run)=>sum+Number(run.pending),0);
   section.innerHTML=`<div class="grid campaign-grid">
     <section class="box stack">

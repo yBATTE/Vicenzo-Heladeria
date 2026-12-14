@@ -41,3 +41,20 @@ main [hidden]{display:none!important}
 .recovery-ticket{width:min(100%,370px);margin:1rem auto;padding:1rem;text-align:center;border:1px solid var(--line);border-radius:16px;background:#fffdf8}
 .recovery-ticket h3{margin:0 0 .8rem}
 .recovery-ticket img{display:block;max-width:100%;height:auto;margin:auto}
+
+
+.admin-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem;padding:.34rem;margin-bottom:1rem;border:1px solid var(--line);border-radius:15px;background:#efdfd0}
+.admin-nav button{min-width:0;padding:.55rem .45rem;border-radius:10px;background:transparent;font-size:.91rem;line-height:1.16;transition:background-color .16s ease,color .16s ease,box-shadow .16s ease}
+.admin-nav button[aria-pressed=false]:hover{background:#fff9f0}
+.admin-nav button[aria-pressed=true]{background:var(--ink);color:#fff;box-shadow:0 2px 5px #46263125}
+.admin-nav button:focus-visible{outline:2px solid #8b583f;outline-offset:2px}
+[data-admin-view]:not([hidden]){animation:admin-view-in .19s ease-out both}
+@keyframes admin-view-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.admin-loading{display:flex;align-items:center;gap:.65rem;min-height:7rem;padding:1rem;color:var(--muted);font-size:.92rem}
+.admin-loading span{width:1.05rem;height:1.05rem;border:2px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:admin-loading-turn .7s linear infinite}
+@keyframes admin-loading-turn{to{transform:rotate(360deg)}}
+@media(max-width:480px){.admin-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){
+  .admin-nav button{transition:none}
+  [data-admin-view]:not([hidden]),.admin-loading span{animation:none}
+}
