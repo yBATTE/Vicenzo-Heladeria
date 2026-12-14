@@ -103,18 +103,37 @@ function login(){
   ${settings.demo?'<p>Prueba local · caja / demo-caja · admin / demo-admin</p>':''}</form>`;
   form('login',async values=>{actor=await api('/login',values);panel();});
 }
+function changeTemporaryPassword(){
+  app.innerHTML=`<form id="change-temp-password" class="box narrow"><h2>Elegí tu clave de caja</h2>
+    <p>Hola, ${e(actor.name || actor.user)}. Ingresá la clave temporal y elegí una nueva de al menos 12 caracteres.</p>
+    <label>Clave temporal<input name="current" type="password" autocomplete="current-password" required maxlength="160"></label>
+    <label>Nueva clave<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="160"></label>
+    <label>Repetí la nueva clave<input name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="160"></label>
+    <button>Guardar clave y entrar</button><button type="button" class="secondary" id="exit-password">Salir</button>
+    <output id="status" aria-live="polite"></output></form>`;
+  form('change-temp-password',async values=>{
+    if(values.password!==values.confirm) throw new Error('Las claves no coinciden');
+    actor=await api('/staff/password',{current:values.current,password:values.password});
+    panel();
+  });
+  read('exit-password').onclick=async()=>{
+    try{await api('/logout',{});login();}catch(error){show(error.message);}
+  };
+}
 function panel(){
+  if(actor.mustChange){changeTemporaryPassword();return;}
   const isAdmin=actor.role==='admin';
   app.innerHTML=`<div class="row panel-title"><div><h1>${isAdmin?'Administración':'Panel de caja'}</h1><p>Club Vicenzo · ${e(actor.user)}</p></div><button class="secondary" id="logout">Salir</button></div>
   ${isAdmin?`<nav class="row admin-nav" aria-label="Secciones de administración">
     <button type="button" data-section="checkout" aria-pressed="false">Caja</button>
     <button type="button" data-section="admin" aria-pressed="true">Clientes</button>
-    <button type="button" data-section="notifications" aria-pressed="false">Notificaciones</button></nav>
+    <button type="button" data-section="notifications" aria-pressed="false">Notificaciones</button>
+    <button type="button" data-section="staff-users" aria-pressed="false">Usuarios de caja</button></nav>
     <output class="panel-status" id="panel-status" aria-live="polite"></output>`:''}
   <div class="grid" id="checkout" ${isAdmin?'hidden':''}><section class="box stack"><h2>Identificar cliente</h2><button id="scan">Escanear QR</button><div id="reader"></div>
   <form id="lookup"><label>Código de tarjeta<input name="code" placeholder="HEL-…" maxlength="40" required></label><button class="secondary">Buscar tarjeta</button></form>
   <output id="status" aria-live="polite"></output></section><section class="box" id="selected"><h2>Tarjeta del cliente</h2><p>Escaneá un QR o ingresá el código para consultar los sellos.</p></section></div>
-  ${isAdmin?'<section class="box" id="admin"></section><section id="notifications" hidden></section>':''}`;
+  ${isAdmin?'<section class="box" id="admin"></section><section id="notifications" hidden></section><section id="staff-users" hidden></section>':''}`;
   form('lookup',values=>lookup(values.code));
   read('scan').onclick=toggleScan;
   read('logout').onclick=async()=>{try{await stopScanner();await api('/logout',{});selected=null;login();}catch(error){show(error.message);}};
@@ -132,6 +151,7 @@ function panel(){
         }
         if(target==='admin') await loadAdmin();
         if(target==='notifications') await loadCampaigns();
+        if(target==='staff-users') await loadStaff();
       }catch(error){show(error.message,'panel-status');}
     };
     loadAdmin().catch(error=>show(error.message,'panel-status'));
@@ -261,6 +281,65 @@ async function loadAdmin(q=''){
     event.target.disabled=true;
     try{const result=await api('/retry',{});await loadAdmin(q);show(result.processed+' actualizaciones procesadas.','admin-status');}
     catch(error){show(error.message,'admin-status');event.target.disabled=false;}
+  };
+}
+
+async function loadStaff(temporary=null,message=''){
+  const {users}=await api('/admin/users');
+  const section=read('staff-users');
+  if(!section || section.hidden) return;
+  const active=users.filter(user=>user.active).length;
+  section.innerHTML=`<div class="grid campaign-grid">
+    <section class="box stack">
+      <h2>Crear usuario de caja</h2>
+      <form id="staff-create"><label>Nombre y apellido<input name="name" required maxlength="80" placeholder="Ej. Martina Pérez"></label>
+        <button>Crear usuario</button></form>
+      <p>El usuario se genera a partir del nombre. La clave temporal vence en 24 horas y se cambia al ingresar.</p>
+      ${temporary?`<section class="recovery-tools stack"><strong>Clave temporal de ${e(temporary.user)}</strong>
+        <code>${e(temporary.password)}</code><p>Disponible hasta ${date(temporary.expiresAt)}.</p>
+        <button type="button" class="secondary" id="staff-copy">Copiar usuario y clave</button>
+      </section>`:''}
+      <output id="staff-status" aria-live="polite"></output>
+    </section>
+    <section class="box stack">
+      <div><h2>Equipo de caja</h2><p>${active} activos · ${users.length-active} desactivados</p></div>
+      <div class="campaign-list">${users.length?users.map(user=>`<article>
+        <strong>${e(user.name)}</strong><p>Usuario: ${e(user.username)}</p>
+        <span>${user.active?'Activo':'Desactivado'}${user.must_change?(Date.parse(user.temp_until)<=Date.now()?' · Clave temporal vencida':' · Cambio de clave pendiente'):''}</span>
+        <div class="row">
+          <button type="button" class="secondary" data-staff="${e(user.username)}" data-active="${!user.active}">${user.active?'Desactivar':'Activar'}</button>
+          <button type="button" class="secondary" data-staff="${e(user.username)}" data-reset="1">Generar nueva clave</button>
+        </div></article>`).join(''):'<p>Todavía no hay usuarios creados desde el panel.</p>'}</div>
+    </section></div>`;
+  show(message,'staff-status');
+  form('staff-create',async values=>{
+    const created=await api('/admin/users',values);
+    await loadStaff(created,'Usuario creado.');
+  },'staff-status');
+  if(read('staff-copy')) read('staff-copy').onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText('Usuario: '+temporary.user+'\nClave temporal: '+temporary.password);
+      show('Usuario y clave copiados.','staff-status');
+    }catch{show('Seleccioná y copiá los datos que aparecen arriba.','staff-status');}
+  };
+  section.onclick=async event=>{
+    const button=event.target.closest('button[data-staff]');
+    if(!button) return;
+    const user=button.dataset.staff;
+    const resetting=button.dataset.reset==='1';
+    const active=button.dataset.active==='true';
+    if(resetting && !confirm('¿Generar una nueva clave para '+user+'? La anterior y sus sesiones dejarán de funcionar.')) return;
+    if(!resetting && !active && !confirm('¿Desactivar a '+user+' y cerrar sus sesiones de caja?')) return;
+    button.disabled=true;
+    try{
+      if(resetting){
+        const credentials=await api('/admin/user-reset',{user});
+        await loadStaff(credentials,'Clave temporal generada.');
+      }else{
+        await api('/admin/user-active',{user,active});
+        await loadStaff(null,active?'Usuario activado.':'Usuario desactivado.');
+      }
+    }catch(error){show(error.message,'staff-status');button.disabled=false;}
   };
 }
 

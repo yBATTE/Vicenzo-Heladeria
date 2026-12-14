@@ -5,6 +5,7 @@ import { demo, query, transaction } from './db.js';
 import { apple, google, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
 import { listCampaigns, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
+import { addCashier, changeStaffPassword, getStaff, listStaff, passwordMatches, resetStaffPassword, setStaffActive } from './staff.js';
 import { dniKey, minimumCents, validityDays, rewards, progress, publicCard, sealProfile } from './loyalty.js';
 
 const require = createRequire(import.meta.url);
@@ -42,14 +43,33 @@ async function body(req) {
 function cookie(res, value, maxAge) {
   res.setHeader('Set-Cookie','staff='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+maxAge+(demo?'':'; Secure'));
 }
-function session(req) {
+const reservedStaff=new Set(Object.keys(staff).map(user=>user.toLowerCase()));
+const sessionLifetime=28800;
+function signIn(res,user,version) {
+  const payload=Buffer.from(JSON.stringify([user,Date.now()+sessionLifetime*1000,version])).toString('base64url');
+  cookie(res,payload+'.'+mac(payload),sessionLifetime);
+}
+const temporaryExpired=account=>account.must_change && (!account.temp_until || Date.parse(account.temp_until)<=Date.now());
+function staffView(actor) {
+  return {user:actor.user,name:actor.name,role:actor.role,mustChange:actor.mustChange};
+}
+async function session(req) {
   const raw = req.headers.cookie?.match(/(?:^|; *)staff=([^;]+)/)?.[1] || '';
   const [payload, signature] = raw.split('.');
   if (!signature || !equal(mac(payload),signature)) fail(401,'Ingresá al panel');
-  const [user, expires] = JSON.parse(Buffer.from(payload,'base64url').toString());
-  if (expires<Date.now() || !Object.hasOwn(staff,user)) fail(401,'Ingresá al panel');
-  return {user,role:staff[user].role};
+  const [user, expires, version] = JSON.parse(Buffer.from(payload,'base64url').toString());
+  if (expires<Date.now()) fail(401,'Ingresá al panel');
+  if (Object.hasOwn(staff,user) && version==null) return {user,role:staff[user].role};
+  if (!Number.isInteger(version)) fail(401,'Ingresá al panel');
+  const account=await getStaff(user);
+  if (!account?.active || version!==account.version || temporaryExpired(account)) fail(401,'Ingresá al panel');
+  return {user,name:account.name,role:'cashier',mustChange:Boolean(account.must_change),version};
 }
+function passwordField(value) {
+  if (typeof value!=='string' || !value.length || value.length>160) fail(400,'Contraseña inválida');
+  return value;
+}
+
 async function limit(req, name, max) {
   const address = req.headers['x-vercel-forwarded-for'] || req.socket.remoteAddress || 'local';
   const bucket = mac(name+':'+address);
@@ -269,16 +289,43 @@ export default async function handler(req,res) {
     if (method==='POST' && path==='/api/login') {
       await limit(req,'login',12);
       const input=await body(req);
-      const user=field(input.user,60,'Usuario');
-      const password=field(input.password,160,'Contraseña');
-      if (!Object.hasOwn(staff,user) || !equal(staff[user].password,password)) fail(401,'Credenciales incorrectas');
-      const payload=Buffer.from(JSON.stringify([user,Date.now()+28800000])).toString('base64url');
-      cookie(res,payload+'.'+mac(payload),28800);
-      return json(res,200,{user,role:staff[user].role});
+      const entered=field(input.user,60,'Usuario');
+      const password=passwordField(input.password);
+      const user=Object.hasOwn(staff,entered) ? entered : entered.toLowerCase();
+      if (Object.hasOwn(staff,user)) {
+        if (!equal(staff[user].password,password)) fail(401,'Credenciales incorrectas');
+        signIn(res,user);
+        return json(res,200,{user,role:staff[user].role});
+      }
+      const account=await getStaff(user);
+      if (!(await passwordMatches(password,account?.password_hash)) || !account?.active || temporaryExpired(account)) {
+        fail(401,'Credenciales incorrectas o clave temporal vencida');
+      }
+      signIn(res,user,account.version);
+      return json(res,200,{user,name:account.name,role:'cashier',mustChange:Boolean(account.must_change)});
     }
-    const actor=session(req);
-    if (method==='GET' && path==='/api/session') return json(res,200,actor);
+    const actor=await session(req);
+    if (method==='GET' && path==='/api/session') return json(res,200,staffView(actor));
     if (method==='POST' && path==='/api/logout') { cookie(res,'',0); return json(res,200,{}); }
+    if (method==='POST' && path==='/api/staff/password') {
+      if (!Number.isInteger(actor.version)) fail(403,'Esta cuenta se configura desde STAFF_JSON');
+      await limit(req,'password-change:'+actor.user,8);
+      const input=await body(req);
+      const current=passwordField(input.current);
+      const next=passwordField(input.password);
+      if (next.trim().length<12 || /^[0-9. -]+$/.test(next) || next===current) {
+        fail(400,'Elegí una clave distinta de al menos 12 caracteres y que incluya alguna letra o símbolo');
+      }
+      const account=await getStaff(actor.user);
+      if (!account || account.version!==actor.version || !(await passwordMatches(current,account.password_hash))) {
+        fail(401,'La clave actual es incorrecta o la sesión venció');
+      }
+      const version=await changeStaffPassword(actor.user,actor.version,next);
+      if (!version) fail(401,'La sesión cambió. Volvé a ingresar');
+      signIn(res,actor.user,version);
+      return json(res,200,staffView({...actor,mustChange:false}));
+    }
+    if (actor.mustChange) fail(403,'Cambiá la clave temporal para ingresar a caja');
     if (method==='GET' && path==='/api/lookup') {
       const code=field(url.searchParams.get('code'),40,'Código').toUpperCase();
       const {rows:[card]}=await query('SELECT '+cardFields+' FROM cards WHERE code=$1',[code]);
@@ -287,6 +334,31 @@ export default async function handler(req,res) {
     }
     if (method==='POST' && path==='/api/movement') return json(res,200,await credit(await body(req),actor.user));
     if (actor.role!=='admin') fail(403,'Acceso reservado a administración');
+    if (method==='GET' && path==='/api/admin/users') return json(res,200,{users:await listStaff()});
+    if (method==='POST' && path==='/api/admin/users') {
+      await limit(req,'staff-add:'+actor.user,30);
+      const name=field((await body(req)).name,80,'Nombre').replace(/\s+/g,' ');
+      const account=await addCashier(name,reservedStaff);
+      if (!account) fail(409,'No pudimos asignar un nombre de usuario');
+      return json(res,201,account);
+    }
+    if (method==='POST' && path==='/api/admin/user-active') {
+      const {user,active}=await body(req);
+      if (typeof user!=='string' || !/^[a-z0-9.]{1,50}$/.test(user) || typeof active!=='boolean') fail(400,'Usuario o estado inválido');
+      if (!(await setStaffActive(user,active))) {
+        const current=await getStaff(user);
+        if (!current || Boolean(current.active)!==active) fail(404,'Usuario de caja inexistente');
+      }
+      return json(res,200,{active});
+    }
+    if (method==='POST' && path==='/api/admin/user-reset') {
+      await limit(req,'staff-reset:'+actor.user,30);
+      const {user}=await body(req);
+      if (typeof user!=='string' || !/^[a-z0-9.]{1,50}$/.test(user)) fail(400,'Usuario inválido');
+      const account=await resetStaffPassword(user);
+      if (!account) fail(404,'Usuario de caja inexistente');
+      return json(res,200,account);
+    }
     if (method==='POST' && path==='/api/admin/recovery-lookup') {
       await limit(req,'recovery-lookup:'+actor.user,25);
       const {digest}=digestDni((await body(req)).dni);

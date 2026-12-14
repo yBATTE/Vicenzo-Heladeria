@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS jobs (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, hits integer NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_accounts (
+ username text PRIMARY KEY, name text NOT NULL, password_hash text NOT NULL,
+ active boolean NOT NULL DEFAULT true, must_change boolean NOT NULL DEFAULT true,
+ temp_until text, version integer NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS card_recovery_links (
  token_hash text PRIMARY KEY, card_id uuid NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
  expires_at text NOT NULL

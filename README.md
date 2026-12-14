@@ -59,3 +59,8 @@ Cuando Google Wallet esté configurado, los avisos individuales siguen usando la
 ## Recuperar una tarjeta desde Administración
 
 En Clientes, buscá por nombre o código. También podés usar la búsqueda exacta por DNI para confirmar que elegiste la tarjeta correcta. Tocá Generar QR y mostralo al titular: puede escanearlo, abrir su tarjeta en la web y añadirla a Wallet. El QR vence a los 10 minutos, se consume con el botón Recuperar mi tarjeta y se invalida si administración genera otro para la misma tarjeta. La recuperación conserva la tarjeta, los sellos y los premios.
+
+
+## Usuarios de caja
+
+Entrá con un administrador provisionado por STAFF_JSON y abrí Usuarios de caja. El nombre genera un usuario normalizado, con sufijo si ya existe. Solo se crean cuentas con permiso de caja. Al crear una cuenta o generar una clave nueva, el panel muestra una contraseña aleatoria temporal por única vez. Vence a las 24 horas y se cambia al iniciar sesión. Desactivar la cuenta o renovar su contraseña invalida las sesiones anteriores. Reactivar restaura el permiso de ingresar con una clave válida y conserva el historial de movimientos. Las cuentas antiguas definidas en STAFF_JSON se siguen administrando desde esa variable.
