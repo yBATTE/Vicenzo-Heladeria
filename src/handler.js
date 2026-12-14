@@ -1,0 +1,269 @@
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import { demo, query, transaction } from './db.js';
+import { apple, google, brand, goal, origin, reward } from './config.js';
+import { applePass, googleLink, processJob } from './wallet.js';
+
+const require = createRequire(import.meta.url);
+const secret = process.env.SESSION_SECRET || (demo ? randomBytes(32).toString('hex') : '');
+const staff = JSON.parse(process.env.STAFF_JSON || (demo ? '{"caja":{"password":"demo-caja","role":"cashier"},"admin":{"password":"demo-admin","role":"admin"}}' : '{}'));
+if (secret.length < 32) throw new Error('SESSION_SECRET debe tener al menos 32 caracteres');
+if (!demo && (!Object.values(staff).some(user => user.role==='admin') || Object.values(staff).some(user => !['admin','cashier'].includes(user.role) || typeof user.password !== 'string' || user.password.length < 16))) {
+  throw new Error('Configurá STAFF_JSON con roles válidos y claves de 16 caracteres o más');
+}
+
+function json(res, status, data) {
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
+  return res.end(JSON.stringify(data));
+}
+const fail = (status, message) => { throw Object.assign(new Error(message),{status}); };
+const mac = value => createHmac('sha256',secret).update(value).digest('hex');
+const equal = (left,right) => timingSafeEqual(Buffer.from(mac(left)),Buffer.from(mac(right)));
+const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+function field(value, max, label, required=true) {
+  if (typeof value !== 'string' || value.trim().length > max || (required && !value.trim())) fail(400,label+' inválido');
+  return value.trim();
+}
+async function body(req) {
+  let data = '';
+  for await (const chunk of req) {
+    data += chunk;
+    if (Buffer.byteLength(data)>8192) fail(413,'Solicitud demasiado grande');
+  }
+  try {
+    const parsed=JSON.parse(data || '{}');
+    if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw new Error();
+    return parsed;
+  } catch { fail(400,'Solicitud inválida'); }
+}
+function cookie(res, value, maxAge) {
+  res.setHeader('Set-Cookie','staff='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+maxAge+(demo?'':'; Secure'));
+}
+function session(req) {
+  const raw = req.headers.cookie?.match(/(?:^|; *)staff=([^;]+)/)?.[1] || '';
+  const [payload, signature] = raw.split('.');
+  if (!signature || !equal(mac(payload),signature)) fail(401,'Ingresá al panel');
+  const [user, expires] = JSON.parse(Buffer.from(payload,'base64url').toString());
+  if (expires<Date.now() || !Object.hasOwn(staff,user)) fail(401,'Ingresá al panel');
+  return {user,role:staff[user].role};
+}
+async function limit(req, name, max) {
+  const address = req.headers['x-vercel-forwarded-for'] || req.socket.remoteAddress || 'local';
+  const bucket = mac(name+':'+address);
+  const {rows:[row]} = await query(`INSERT INTO rate_limits VALUES ($1,1,now()+interval '10 minutes')
+    ON CONFLICT (bucket) DO UPDATE SET hits=CASE WHEN rate_limits.expires_at<=now() THEN 1 ELSE rate_limits.hits+1 END,
+    expires_at=CASE WHEN rate_limits.expires_at<=now() THEN excluded.expires_at ELSE rate_limits.expires_at END RETURNING hits`,[bucket]);
+  if (row.hits>max) fail(429,'Esperá unos minutos antes de intentar de nuevo');
+}
+const cardFields = 'id, code, alias, consent, balance';
+async function getCard(id, privateFields=false) {
+  if (!uuid(id)) fail(404,'Tarjeta inexistente');
+  const {rows:[card]} = await query('SELECT '+(privateFields?'*':cardFields)+' FROM cards WHERE id=$1',[id]);
+  if (card) card.consent = Boolean(card.consent);
+  if (!card) fail(404,'Tarjeta inexistente');
+  return card;
+}
+
+async function passkit(req,res,url) {
+  if (!apple) fail(503,'Apple Wallet pendiente de configurar');
+  const p=url.pathname.split('/').slice(3);
+  const method=req.method;
+  if (p[0]==='logs' && method==='POST') return res.writeHead(200).end();
+  const [section, device, registrations, type, serial] = p;
+  if (section==='devices' && registrations==='registrations' && type===process.env.APPLE_PASS_TYPE && /^[a-zA-Z0-9_-]{1,128}$/.test(device)) {
+    if (method==='GET' && !serial) {
+      const since=url.searchParams.get('passesUpdatedSince') || '0';
+      if (!/^\d{1,18}$/.test(since)) fail(400,'Marcador inválido');
+      const {rows}=await query('SELECT c.id,c.revision FROM cards c JOIN devices d ON d.card_id=c.id WHERE d.device=$1 AND c.revision>$2 ORDER BY c.revision',[device,since]);
+      return rows.length ? json(res,200,{serialNumbers:rows.map(row=>row.id),lastUpdated:String(rows.at(-1).revision)}) : res.writeHead(204).end();
+    }
+    if (serial && ['POST','DELETE'].includes(method)) {
+      const card=await getCard(serial,true);
+      if (!equal(req.headers.authorization || '', 'ApplePass '+card.apple_token)) fail(401,'Acceso inválido');
+      if (method==='DELETE') {
+        await query('DELETE FROM devices WHERE device=$1 AND card_id=$2',[device,serial]);
+        return res.writeHead(200).end();
+      }
+      const {pushToken}=await body(req);
+      if (typeof pushToken!=='string' || !/^[a-fA-F0-9]{16,512}$/.test(pushToken)) fail(400,'Token inválido');
+      const result=await query('INSERT INTO devices VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING device',[device,serial,pushToken]);
+      if (!result.rows.length) await query('UPDATE devices SET token=$3 WHERE device=$1 AND card_id=$2',[device,serial,pushToken]);
+      return res.writeHead(result.rows.length?201:200).end();
+    }
+  }
+  if (section==='passes' && device===process.env.APPLE_PASS_TYPE && method==='GET') {
+    const card=await getCard(registrations,true);
+    if (!equal(req.headers.authorization || '', 'ApplePass '+card.apple_token)) fail(401,'Acceso inválido');
+    return res.writeHead(200,{'Content-Type':'application/vnd.apple.pkpass'}).end(await applePass(card));
+  }
+  fail(404,'Ruta inexistente');
+}
+async function credit(input, actor) {
+  const {cardId,id,kind}=input;
+  if (!uuid(cardId) || !uuid(id) || !['credit','redeem'].includes(kind)) fail(400,'Movimiento inválido');
+  let amountCents=null;
+  if (kind==='credit') {
+    const amount=field(input.amount,13,'Monto');
+    if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(amount)) fail(400,'Ingresá un monto en pesos sin separador de miles');
+    const [pesos,centavos='']=amount.split(/[.,]/);
+    amountCents=Number(pesos)*100+Number(centavos.padEnd(2,'0'));
+    if (amountCents<=0) fail(400,'El monto debe ser mayor a cero');
+  }
+  try {
+    await transaction(async db => {
+      const {rows:[card]}=await db.query('SELECT balance FROM cards WHERE id=$1 FOR UPDATE',[cardId]);
+      if (!card) fail(404,'Tarjeta inexistente');
+      const {rows:[sent]}=await db.query('SELECT card_id,kind,amount_cents FROM movements WHERE id=$1',[id]);
+      if (sent) {
+        if (sent.card_id!==cardId || sent.kind!==kind || String(sent.amount_cents)!==String(amountCents)) fail(409,'Movimiento ya utilizado');
+        return;
+      }
+      const delta=kind==='credit'?1:-goal;
+      if (card.balance+delta<0) fail(409,'La tarjeta todavía no tiene un premio disponible');
+      await db.query('INSERT INTO movements(id,card_id,staff,kind,amount_cents,delta) VALUES ($1,$2,$3,$4,$5,$6)',[id,cardId,actor,kind,amountCents,delta]);
+      await db.query('SELECT pg_advisory_xact_lock(37823912)');
+      await db.query("UPDATE cards SET balance=balance+$2,revision=nextval('pass_revision') WHERE id=$1",[cardId,delta]);
+      await db.query('INSERT INTO jobs(id,card_id) VALUES ($1,$2)',[id,cardId]);
+    });
+  } catch (error) {
+    if (error.code==='23505') fail(409,'Ese movimiento ya fue registrado');
+    throw error;
+  }
+  return {card:await getCard(cardId), synced:await processJob(id)};
+}
+
+export default async function handler(req,res) {
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  try {
+    const original = new URL(req.url,'http://localhost');
+    const rewritten = original.pathname==='/api/handler' && original.searchParams.get('_route');
+    const url = rewritten ? new URL(rewritten,original) : original;
+    if (rewritten) for (const [key,value] of original.searchParams) if (key!=='_route') url.searchParams.set(key,value);
+    const path=url.pathname;
+    if (path.startsWith('/wallet/v1/')) return await passkit(req,res,url);
+    const method=req.method;
+    if (method==='POST' && req.headers.origin!==origin) fail(403,'Origen inválido');
+    if (method==='GET' && path==='/api/scanner.js') {
+      const asset=require.resolve('html5-qrcode/html5-qrcode.min.js');
+      return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(await readFile(asset));
+    }
+    if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,reward,apple,google,demo});
+    if (method==='POST' && path==='/api/cards') {
+      await limit(req,'register',30);
+      const input=await body(req);
+      const id=randomUUID();
+      const code='HEL-'+randomBytes(8).toString('hex').toUpperCase();
+      await query('INSERT INTO cards(id,code,apple_token,alias,consent) VALUES ($1,$2,$3,$4,$5)',[id,code,randomBytes(24).toString('hex'),field(input.alias ?? '',60,'Nombre',false),input.consent===true]);
+      return json(res,201,await getCard(id));
+    }
+    if (path.startsWith('/api/card/')) {
+      const [, , ,id,action]=path.split('/');
+      const card=await getCard(id,true);
+      if (method==='GET' && action==='qr') {
+        const {default:QRCode}=await import('qrcode');
+        const png=await QRCode.toBuffer(card.code,{margin:2,width:240});
+        return res.writeHead(200,{'Content-Type':'image/png'}).end(png);
+      }
+      if (method==='GET' && action==='apple' && apple) {
+        return res.writeHead(200,{'Content-Disposition':'attachment; filename="fidelidad.pkpass"','Content-Type':'application/vnd.apple.pkpass'}).end(await applePass(card));
+      }
+      if (method==='GET' && action==='google' && google) {
+        await limit(req,'google-pass',40);
+        return res.writeHead(302,{Location:await googleLink(card)}).end();
+      }
+      if (method==='POST' && action==='consent') {
+        const input=await body(req);
+        await query('UPDATE cards SET consent=$2 WHERE id=$1',[id,input.consent===true]);
+        return json(res,200,await getCard(id));
+      }
+      if (method==='GET' && !action) return json(res,200,await getCard(id));
+      fail(404,'Ruta inexistente');
+    }
+    if (method==='POST' && path==='/api/login') {
+      await limit(req,'login',12);
+      const input=await body(req);
+      const user=field(input.user,60,'Usuario');
+      const password=field(input.password,160,'Contraseña');
+      if (!Object.hasOwn(staff,user) || !equal(staff[user].password,password)) fail(401,'Credenciales incorrectas');
+      const payload=Buffer.from(JSON.stringify([user,Date.now()+28800000])).toString('base64url');
+      cookie(res,payload+'.'+mac(payload),28800);
+      return json(res,200,{user,role:staff[user].role});
+    }
+    const actor=session(req);
+    if (method==='GET' && path==='/api/session') return json(res,200,actor);
+    if (method==='POST' && path==='/api/logout') { cookie(res,'',0); return json(res,200,{}); }
+    if (method==='GET' && path==='/api/lookup') {
+      const code=field(url.searchParams.get('code'),40,'Código').toUpperCase();
+      const {rows:[card]}=await query('SELECT '+cardFields+' FROM cards WHERE code=$1',[code]);
+      if (!card) fail(404,'No encontramos esa tarjeta');
+      return json(res,200,card);
+    }
+    if (method==='POST' && path==='/api/movement') return json(res,200,await credit(await body(req),actor.user));
+    if (actor.role!=='admin') fail(403,'Acceso reservado a administración');
+    if (method==='GET' && path==='/api/admin/store-poster') {
+      const {default:QRCode}=await import('qrcode');
+      const url=new URL('/',origin).href;
+      const qr=await QRCode.toDataURL(url,{margin:4,width:600,errorCorrectionLevel:'M'});
+      const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      res.setHeader('Content-Security-Policy',"default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(`<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR de alta · ${escape(brand)}</title>
+<style>
+*{box-sizing:border-box}body{font:18px system-ui,sans-serif;color:#34232e;margin:0;padding:2rem;text-align:center}
+main{max-width:32rem;margin:auto;padding:2rem;border:2px solid currentColor;border-radius:24px}
+h1{font:3rem Georgia,serif;margin:.5rem 0}p{margin:.8rem 0}img{display:block;width:min(100%,20rem);margin:auto}
+.url{overflow-wrap:anywhere;font-size:.9rem}aside{margin:1.5rem auto;max-width:32rem}
+@media print{aside{display:none}main{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+<p>${escape(brand)}</p><h1>Sumate al club</h1>
+<p>Escaneá con la cámara para crear tu tarjeta de fidelidad.</p>
+<img width="600" height="600" alt="QR para crear tu tarjeta de fidelidad" src="${qr}">
+<p class="url">${escape(url)}</p>${demo?'<strong>Vista de prueba local</strong>':''}
+</main><aside>${demo?'El QR apunta a localhost. El cartel para el local se genera desde la web publicada.':'Usá la opción Imprimir de tu navegador para sacar el cartel o guardarlo como PDF.'}</aside></body></html>`);
+    }
+    if (method==='GET' && path==='/api/admin') {
+      const search=field(url.searchParams.get('q') || '',60,'Búsqueda',false).toLowerCase();
+      const [cards,movements,pending,totals]=await Promise.all([
+        query('SELECT '+cardFields+' FROM cards WHERE strpos(lower(alias),$1)>0 OR strpos(lower(code),$1)>0 ORDER BY created_at DESC LIMIT 100',[search]),
+        query('SELECT m.*,c.alias,c.code FROM movements m JOIN cards c ON c.id=m.card_id ORDER BY m.created_at DESC LIMIT 50'),
+        query('SELECT id FROM jobs WHERE NOT (google_done AND apple_done) ORDER BY created_at LIMIT 5'),
+        query('SELECT (SELECT count(*) FROM cards) AS cards,(SELECT count(*) FROM movements WHERE kind=\'credit\') AS credits,(SELECT count(*) FROM movements WHERE kind=\'redeem\') AS redemptions'),
+      ]);
+      return json(res,200,{cards:cards.rows,movements:movements.rows,pending:pending.rows.length,totals:totals.rows[0]});
+    }
+    if (method==='POST' && path==='/api/announcement') {
+      if (!apple && !google) fail(503,'Configurá un proveedor Wallet antes de enviar avisos');
+      const input=await body(req);
+      const title=field(input.title,50,'Título');
+      const message=field(input.message,150,'Mensaje');
+      if (!uuid(input.cardId)) fail(400,'Tarjeta inválida');
+      const id=randomUUID();
+      await transaction(async db=>{
+        const {rows:[card]}=await db.query('SELECT consent FROM cards WHERE id=$1 FOR UPDATE',[input.cardId]);
+        if (!card?.consent) fail(409,'El cliente debe aceptar los avisos');
+        await db.query('SELECT pg_advisory_xact_lock(37823912)');
+        await db.query("UPDATE cards SET announcement=$2, revision=nextval('pass_revision') WHERE id=$1",[input.cardId,title+': '+message]);
+        await db.query('INSERT INTO jobs(id,card_id,title,message) VALUES ($1,$2,$3,$4)',[id,input.cardId,title,message]);
+      });
+      return json(res,202,{synced:await processJob(id)});
+    }
+    if (method==='POST' && path==='/api/retry') {
+      const {rows}=await query('SELECT id FROM jobs WHERE NOT (apple_done AND google_done) ORDER BY created_at LIMIT 5');
+      const results=await Promise.all(rows.map(row=>processJob(row.id)));
+      return json(res,200,{processed:results.filter(Boolean).length});
+    }
+    fail(404,'Ruta inexistente');
+  } catch(error) {
+    if (!error.status) console.error(error.code || error.name);
+    if (!res.headersSent) return json(res,error.status || 500,{error:error.status ? error.message : 'No pudimos completar la operación'});
+    res.end();
+  }
+}

@@ -1,0 +1,67 @@
+const demo = !process.env.DATABASE_URL && !process.env.VERCEL && process.env.DEMO_MODE === '1';
+const schema = `
+CREATE TABLE IF NOT EXISTS cards (
+ id uuid PRIMARY KEY, code text UNIQUE NOT NULL, apple_token text NOT NULL,
+ alias text NOT NULL, consent boolean NOT NULL, balance integer NOT NULL DEFAULT 0 CHECK (balance >= 0),
+ revision bigint NOT NULL DEFAULT 1, announcement text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS movements (
+ id uuid PRIMARY KEY, card_id uuid NOT NULL REFERENCES cards(id),
+ staff text NOT NULL, kind text NOT NULL, receipt text, delta integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_receipt ON movements(receipt) WHERE kind = 'credit';
+CREATE TABLE IF NOT EXISTS devices (
+ device text NOT NULL, card_id uuid NOT NULL REFERENCES cards(id), token text NOT NULL, PRIMARY KEY (device, card_id)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+ id uuid PRIMARY KEY, card_id uuid NOT NULL REFERENCES cards(id), title text, message text,
+ google_done boolean NOT NULL DEFAULT false, apple_done boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, hits integer NOT NULL, expires_at timestamptz NOT NULL);
+CREATE SEQUENCE IF NOT EXISTS pass_revision START 2;
+`;
+
+let ready;
+async function connect() {
+  if (process.env.DATABASE_URL) {
+    const { Pool } = await import('pg');
+    const pool = new Pool({connectionString: process.env.DATABASE_URL, max: 3});
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(37823911)');
+      await client.query(schema);
+      await client.query("ALTER TABLE movements ADD COLUMN IF NOT EXISTS amount_cents bigint CHECK (amount_cents > 0)");
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      void pool.end();
+      throw error;
+    } finally { client.release(); }
+    return pool;
+  }
+  if (!demo) throw new Error('DATABASE_URL requerida');
+  const { openDemo } = await import('./demo-db.js');
+  return openDemo(schema);
+}
+function db() {
+  ready ??= connect().catch(error => { ready = undefined; throw error; });
+  return ready;
+}
+export const query = async (sql, params = []) => (await db()).query(sql, params);
+export async function transaction(work) {
+  const source = await db();
+  if (demo) return source.transaction(work);
+  const client = await source.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+export { demo };

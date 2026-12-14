@@ -1,0 +1,8 @@
+{
+  "outputDirectory": "public",
+  "functions": {"api/handler.js": {"maxDuration": 30, "includeFiles": "node_modules/html5-qrcode/html5-qrcode.min.js"}},
+  "rewrites": [
+    {"source": "/api/:path*", "destination": "/api/handler?_route=/api/:path*"},
+    {"source": "/wallet/:path*", "destination": "/api/handler?_route=/wallet/:path*"}
+  ]
+}
