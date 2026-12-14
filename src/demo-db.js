@@ -11,6 +11,10 @@ export function openDemo(schema) {
     if (!db.prepare('PRAGMA table_info(movements)').all().some(column=>column.name==='amount_cents')) {
       db.exec('ALTER TABLE movements ADD COLUMN amount_cents bigint CHECK (amount_cents > 0)');
     }
+    if (!db.prepare('PRAGMA table_info(cards)').all().some(column=>column.name==='dni_digest')) {
+      db.exec('ALTER TABLE cards ADD COLUMN dni_digest text');
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS cards_dni_unique ON cards(dni_digest)');
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

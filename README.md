@@ -1,6 +1,6 @@
 # Fidelidad digital para heladería
 
-La web pública permite emitir una tarjeta, consultar sellos y presentar un QR. El panel web funciona desde el teléfono del personal y ofrece cámara o ingreso manual del código. Administración consulta tarjetas, movimientos y sincronizaciones pendientes. Las novedades de Wallet se envían individualmente a clientes que dieron su consentimiento.
+El QR del mostrador abre el alta. El cliente completa únicamente su DNI y obtiene una tarjeta con saldo y QR personal. Puede añadirla a Apple Wallet cuando el proveedor esté configurado. Cada DNI tiene una sola tarjeta y se conserva un identificador derivado con HMAC. El DNI no aparece en Wallet ni permite recuperar la tarjeta desde otro teléfono. Las tarjetas anteriores conservan su saldo. El panel web funciona desde el teléfono del personal y ofrece cámara o ingreso manual del código. Administración consulta tarjetas, movimientos y sincronizaciones pendientes. Las novedades de Wallet se envían individualmente a clientes que dieron su consentimiento.
 
 La configuración inicial usa una marca genérica, un sello por compra, 10 sellos para un premio y un nombre provisorio de premio. Caja registra el monto en pesos por compra y el sistema guarda los centavos sin redondear. Dos compras distintas pueden tener el mismo monto. El QR identifica la tarjeta. El movimiento requiere acceso del personal y se registra con su usuario. Los reintentos de una misma operación usan el mismo identificador para evitar duplicados.
 
@@ -42,4 +42,4 @@ Creá un emisor y una clase Loyalty aprobada con marca, logo y nombre del progra
 
 Un sello o canje sincroniza el saldo. Un aviso voluntario usa los mensajes de Google Wallet o el campo de novedades del pase Apple. Si un proveedor falla, el movimiento queda grabado y administración puede volver a procesar las actualizaciones pendientes. El estado del panel refleja el procesamiento técnico y la entrega visible depende de Wallet. [Límites de avisos de Google Wallet](https://developers.google.com/wallet/retail/loyalty-cards/use-cases/trigger-push-notifications)
 
-El enlace de una tarjeta funciona como acceso del cliente a su saldo. Debe conservarse en el navegador o compartirse solo con el titular. Para un piloto se pide únicamente el nombre opcional. Toda la prueba de SQLite y los datos de caja quedan fuera del paquete.
+El enlace de una tarjeta funciona como acceso del cliente a su saldo. Debe conservarse en el navegador o compartirse solo con el titular. Los avisos promocionales se habilitan desde la tarjeta después del alta. Toda la prueba de SQLite y los datos de caja quedan fuera del paquete.

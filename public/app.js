@@ -28,23 +28,23 @@ function show(message,id='status'){if(read(id)) read(id).textContent=message;}
 function join(){
   app.innerHTML=`<section class="narrow"><div class="welcome"><h1>Tu club de<br><i>fidelidad</i></h1>
   <p>Juntá un sello con cada compra acreditada y canjeá tu premio al llegar a ${settings.goal}.</p></div>
-  <form class="box" id="join"><h2>Creá tu tarjeta</h2><label>Nombre (opcional)<input name="alias" autocomplete="given-name" maxlength="60"></label>
-  <label class="check"><input name="consent" type="checkbox"> Quiero recibir novedades de la heladería en Wallet.</label>
+  <form class="box" id="join"><h2>Creá tu tarjeta</h2><label>DNI<input name="dni" type="text" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="Ingresá tu DNI" required></label>
+  <p>Usamos tu DNI para emitir una sola tarjeta por persona.</p>
   <button>Obtener mi tarjeta</button><output id="status" aria-live="polite"></output></form></section>`;
   form('join',async values=>{
-    const created=await api('/cards',{alias:values.alias,consent:values.consent==='on'});
+    const created=await api('/cards',{dni:values.dni});
     location.replace('/?tarjeta='+created.id);
   });
 }
 function customer(card){
   localStorage.setItem('heladeria-card',card.id);
   const balance=Math.min(card.balance,settings.goal);
-  app.innerHTML=`<section class="narrow stack"><section class="card"><h2>Tu tarjeta de sellos</h2>
+  app.innerHTML=`<section class="narrow stack">${settings.apple?`<section class="box stack"><h2>Guardá tu tarjeta en el iPhone</h2><a class="button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a></section>`:''}<section class="card"><h2>Tu tarjeta de sellos</h2>
   <p>${card.alias?'Hola, '+e(card.alias)+' · ':''}${card.balance} sellos acumulados</p>
   <div class="stamp-grid" aria-hidden="true">${Array.from({length:Math.min(settings.goal,16)},(_,i)=>`<span class="stamp ${i<balance?'filled':''}">${i<balance?'✓':'·'}</span>`).join('')}</div>
   <strong>${card.balance>=settings.goal?'Ya podés canjear tu premio':settings.goal-card.balance+' sellos para tu próximo premio'}</strong><p>${e(settings.reward)}</p></section>
   <div class="box center"><h2>Mostrá este QR en caja</h2><img class="qr" src="/api/card/${card.id}/qr" alt="QR de tu tarjeta"><p class="code">${e(card.code)}</p>
-  <div class="row">${settings.apple?`<a class="button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a>`:''}
+  <div class="row">
   ${settings.google?`<a class="button" href="/api/card/${card.id}/google">Añadir a Google Wallet</a>`:''}
   <button class="secondary" id="refresh">Actualizar saldo</button></div></div>
   <div class="box"><label class="check"><input type="checkbox" id="consent" ${card.consent?'checked':''}> Recibir novedades en Wallet</label><output id="status" aria-live="polite"></output></div></section>`;

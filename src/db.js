@@ -32,6 +32,8 @@ async function connect() {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(37823911)');
       await client.query(schema);
+      await client.query('ALTER TABLE cards ADD COLUMN IF NOT EXISTS dni_digest text');
+      await client.query('CREATE UNIQUE INDEX IF NOT EXISTS cards_dni_unique ON cards(dni_digest)');
       await client.query("ALTER TABLE movements ADD COLUMN IF NOT EXISTS amount_cents bigint CHECK (amount_cents > 0)");
       await client.query('COMMIT');
     } catch (error) {

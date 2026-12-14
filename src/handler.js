@@ -7,6 +7,7 @@ import { applePass, googleLink, processJob } from './wallet.js';
 
 const require = createRequire(import.meta.url);
 const secret = process.env.SESSION_SECRET || (demo ? randomBytes(32).toString('hex') : '');
+const dniKey = process.env.DNI_HASH_SECRET || (demo ? 'local-demo-dni-key-never-used-in-production' : '');
 const staff = JSON.parse(process.env.STAFF_JSON || (demo ? '{"caja":{"password":"demo-caja","role":"cashier"},"admin":{"password":"demo-admin","role":"admin"}}' : '{}'));
 if (secret.length < 32) throw new Error('SESSION_SECRET debe tener al menos 32 caracteres');
 if (!demo && (!Object.values(staff).some(user => user.role==='admin') || Object.values(staff).some(user => !['admin','cashier'].includes(user.role) || typeof user.password !== 'string' || user.password.length < 16))) {
@@ -156,7 +157,15 @@ export default async function handler(req,res) {
       const input=await body(req);
       const id=randomUUID();
       const code='HEL-'+randomBytes(8).toString('hex').toUpperCase();
-      await query('INSERT INTO cards(id,code,apple_token,alias,consent) VALUES ($1,$2,$3,$4,$5)',[id,code,randomBytes(24).toString('hex'),field(input.alias ?? '',60,'Nombre',false),input.consent===true]);
+      const dni=field(input.dni,12,'DNI').replace(/[. ]/g,'').replace(/^0+/,'');
+      if (!/^[0-9]{7,8}$/.test(dni)) fail(400,'Ingresá un DNI argentino de 7 u 8 dígitos');
+      if (dniKey.length<32) fail(503,'El alta de tarjetas todavía no está disponible');
+      const digest=createHmac('sha256',dniKey).update(dni).digest('hex');
+      const {rows}=await query(
+        "INSERT INTO cards(id,code,apple_token,alias,consent,dni_digest) VALUES ($1,$2,$3,'',false,$4) ON CONFLICT(dni_digest) DO NOTHING RETURNING id",
+        [id,code,randomBytes(24).toString('hex'),digest]
+      );
+      if (!rows.length) fail(409,'No se pudo emitir otra tarjeta. Si ya la agregaste, abrila desde Wallet. Si perdiste el acceso, consultá en el local.');
       return json(res,201,await getCard(id));
     }
     if (path.startsWith('/api/card/')) {
