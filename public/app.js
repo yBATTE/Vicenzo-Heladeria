@@ -37,6 +37,17 @@ function milestones(rewards){
   ${reward.status==='available'?'<small>Disponible</small>':reward.status==='redeemed'?'<small>Canjeado</small>':''}
   </div>`).join('')}</div>`;
 }
+function recoverCard(token){
+  app.innerHTML=`<form class="box narrow" id="recover-card"><h2>Recuperá tu tarjeta Vicenzo</h2>
+  <p>Volvé a abrir tu tarjeta con los sellos y premios que ya tenías.</p>
+  <button>Recuperar mi tarjeta</button>
+  <output id="status" aria-live="polite"></output></form>`;
+  form('recover-card',async()=>{
+    const {cardId}=await api('/recover',{token});
+    localStorage.setItem('heladeria-card',cardId);
+    location.replace('/?tarjeta='+encodeURIComponent(cardId));
+  });
+}
 function join(){
   app.innerHTML=`<section class="narrow stack">
   <div class="card vicenzo-card"><h1>Club Vicenzo</h1>
@@ -183,6 +194,24 @@ async function toggleScan(){
   }catch{scanner=null;show('No pudimos abrir la cámara. Revisá el permiso o ingresá el código de la tarjeta.');}
   finally{button.disabled=false;}
 }
+function recoveryTarget(card){
+  return `<p><strong>${e(card.alias || 'Tarjeta sin nombre')}</strong> · ${e(card.code)} · ${card.balance} sellos</p>
+    <button type="button" class="secondary" data-recovery-card="${card.id}">Generar QR de recuperación</button>`;
+}
+async function displayRecovery(cardId){
+  read('recovery-qr').replaceChildren();
+  show('','admin-status');
+  const {qr,expiresAt}=await api('/admin/recovery-qr',{cardId});
+  if (!read('recovery-qr')) return;
+  read('recovery-qr').innerHTML=`<section class="recovery-ticket">
+    <h3>Escaneá para recuperar tu tarjeta</h3>
+    <img width="240" height="240" alt="QR temporal de recuperación" src="${e(qr)}">
+    <p>Se puede usar una vez. Disponible hasta las ${e(new Intl.DateTimeFormat('es-AR',{timeStyle:'short',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(expiresAt)))}.</p>
+    <button type="button" class="secondary" id="hide-recovery">Ocultar QR</button>
+    </section>`;
+  read('hide-recovery').onclick=()=>read('recovery-qr').replaceChildren();
+  read('recovery-qr').scrollIntoView({block:'nearest'});
+}
 async function loadAdmin(q=''){
   const data=await api('/admin?q='+encodeURIComponent(q));
   const section=read('admin');
@@ -193,8 +222,12 @@ async function loadAdmin(q=''){
   <div><strong>${data.totals.redemptions}</strong><span>Canjes registrados</span></div></div>
   <div class="row"><a class="button secondary" href="/api/admin/store-poster" target="_blank" rel="noopener">Abrir cartel con QR de alta</a></div>
   <form id="search"><label>Buscar clientes<input name="q" value="${e(q)}" maxlength="60" placeholder="Nombre o código"></label><button class="secondary">Buscar</button></form>
-  <div class="scroll spaced"><table><thead><tr><th>Cliente</th><th>Código</th><th>Sellos</th><th>Avisos</th></tr></thead><tbody>
-  ${data.cards.map(card=>`<tr><td>${e(card.alias || 'Sin nombre')}</td><td>${e(card.code)}</td><td>${card.balance}</td><td>${card.consent?'Sí':'No'}</td></tr>`).join('')}</tbody></table></div>
+  <details class="recovery-tools"><summary>Buscar por DNI para recuperar una tarjeta</summary>
+  <form id="recovery-lookup"><label>DNI del cliente<input name="dni" inputmode="numeric" maxlength="12" required></label>
+  <button class="secondary">Buscar por DNI</button></form><div id="recovery-target"></div></details>
+  <div id="recovery-qr" aria-live="polite"></div>
+  <div class="scroll spaced"><table><thead><tr><th>Cliente</th><th>Código</th><th>Sellos</th><th>Avisos</th><th>Recuperación</th></tr></thead><tbody>
+  ${data.cards.map(card=>`<tr><td>${e(card.alias || 'Sin nombre')}</td><td>${e(card.code)}</td><td>${card.balance}</td><td>${card.consent?'Sí':'No'}</td><td><button type="button" class="secondary" data-recovery-card="${card.id}" aria-label="Recuperar tarjeta ${e(card.code)}">Generar QR</button></td></tr>`).join('')}</tbody></table></div>
   ${settings.apple||settings.google?`<form class="spaced" id="announcement"><label>Enviar novedad a un cliente<select name="cardId" required><option value="">Elegí una tarjeta</option>${data.cards.filter(card=>card.consent).map(card=>`<option value="${card.id}">${e(card.alias || card.code)}</option>`).join('')}</select></label>
   <label>Título<input name="title" required maxlength="50"></label><label>Mensaje<textarea name="message" required maxlength="150"></textarea></label><button>Enviar aviso</button></form>`:''}
   ${data.pending?'<button class="secondary spaced" id="retry">Reintentar sincronizaciones</button>':''}
@@ -202,6 +235,21 @@ async function loadAdmin(q=''){
   <h2 class="spaced">Últimos movimientos</h2><div class="scroll"><table><thead><tr><th>Fecha</th><th>Tarjeta</th><th>Operación</th><th>Monto</th><th>Usuario</th></tr></thead><tbody>
   ${data.movements.map(item=>`<tr><td>${date(item.created_at)}</td><td>${e(item.alias || item.code)}</td><td>${item.kind==='credit'?'Sello':e(settings.rewards.find(reward=>reward.level===item.reward_level)?.label || 'Canje')}</td><td>${item.amount_cents == null ? '—' : ars.format(Number(item.amount_cents)/100)}</td><td>${e(item.staff)}</td></tr>`).join('')}</tbody></table></div>`;
   form('search',values=>loadAdmin(values.q),'admin-status');
+  form('recovery-lookup',async values=>{
+    read('recovery-target').replaceChildren();
+    read('recovery-qr').replaceChildren();
+    const card=await api('/admin/recovery-lookup',values);
+    read('recovery-lookup').reset();
+    read('recovery-target').innerHTML=recoveryTarget(card);
+  },'admin-status');
+  section.onclick=async event=>{
+    const button=event.target.closest('button[data-recovery-card]');
+    if(!button) return;
+    button.disabled=true;
+    try{await displayRecovery(button.dataset.recoveryCard);}
+    catch(error){show(error.message,'admin-status');}
+    finally{button.disabled=false;}
+  };
   if(read('announcement')) form('announcement',async values=>{
     if(!confirm('¿Enviar este aviso al cliente elegido?')) return;
     const result=await api('/announcement',values);
@@ -292,7 +340,10 @@ try{
   settings=await api('/config');
   read('brand').textContent=settings.brand;
   document.title=settings.brand;
-  if(params.has('panel')){
+  const recoveryToken=new URLSearchParams(location.hash.slice(1)).get('recuperar');
+  if(recoveryToken){
+    recoverCard(recoveryToken);
+  }else if(params.has('panel')){
     try{actor=await api('/session');panel();}catch{login();}
   }else{
     const id=params.get('tarjeta') || localCard();

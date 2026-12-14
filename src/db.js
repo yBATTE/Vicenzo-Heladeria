@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS jobs (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS rate_limits (bucket text PRIMARY KEY, hits integer NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS card_recovery_links (
+ token_hash text PRIMARY KEY, card_id uuid NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+ expires_at text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS card_recovery_card ON card_recovery_links(card_id);
+CREATE INDEX IF NOT EXISTS card_recovery_expiry ON card_recovery_links(expires_at);
 CREATE TABLE IF NOT EXISTS campaigns (
  id uuid PRIMARY KEY, title text NOT NULL, message text NOT NULL,
  mode text NOT NULL CHECK (mode IN ('now','once','daily','weekly')),

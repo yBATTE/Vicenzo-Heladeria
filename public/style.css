@@ -34,3 +34,10 @@ main [hidden]{display:none!important}
 .campaign-list article{display:grid;gap:.4rem;padding:.7rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .campaign-list p,.campaign-list span,.notice{font-size:.88rem;margin:0;color:var(--muted)}
 .campaign-list button{justify-self:start}
+
+.recovery-tools{margin:1rem 0;padding:.8rem 1rem;border:1px solid var(--line);border-radius:12px}
+.recovery-tools summary{cursor:pointer;font-weight:700}
+.recovery-tools form{margin-top:.8rem}
+.recovery-ticket{width:min(100%,370px);margin:1rem auto;padding:1rem;text-align:center;border:1px solid var(--line);border-radius:16px;background:#fffdf8}
+.recovery-ticket h3{margin:0 0 .8rem}
+.recovery-ticket img{display:block;max-width:100%;height:auto;margin:auto}

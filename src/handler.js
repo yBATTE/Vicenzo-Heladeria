@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { demo, query, transaction } from './db.js';
@@ -65,14 +65,37 @@ async function getCard(id, privateFields=false) {
   if (!card) fail(404,'Tarjeta inexistente');
   return privateFields ? card : publicCard(card);
 }
-function profileInput(input) {
-  const dni=field(input.dni,12,'DNI').replace(/[. ]/g,'').replace(/^0+/,'');
+function digestDni(value) {
+  const dni=field(value,12,'DNI').replace(/[. ]/g,'').replace(/^0+/,'');
   if (!/^[0-9]{7,8}$/.test(dni)) fail(400,'Ingresá un DNI argentino de 7 u 8 dígitos');
+  if (dniKey.length<32) fail(503,'La identificación por DNI todavía no está disponible');
+  return {dni,digest:createHmac('sha256',dniKey).update(dni).digest('hex')};
+}
+function profileInput(input) {
+  const {dni,digest}=digestDni(input.dni);
   const name=field(input.name,80,'Nombre').replace(/\s+/g,' ');
   const phone=field(input.phone,30,'Celular').replace(/[ ()-]/g,'');
   if (!/^\+?\d{10,15}$/.test(phone)) fail(400,'Ingresá un número de celular con código de área');
-  if (dniKey.length<32) fail(503,'El alta de tarjetas todavía no está disponible');
-  return {name,digest:createHmac('sha256',dniKey).update(dni).digest('hex'),sealed:sealProfile({dni,phone})};
+  return {name,digest,sealed:sealProfile({dni,phone})};
+}
+
+const recoveryHash=token=>createHash('sha256').update(token).digest('hex');
+async function recoveryCode(cardId) {
+  if (!uuid(cardId)) fail(400,'Tarjeta inválida');
+  const token=randomBytes(32).toString('base64url');
+  const url=new URL('/',origin);
+  url.hash='recuperar='+token;
+  const {default:QRCode}=await import('qrcode');
+  const qr=await QRCode.toDataURL(url.href,{margin:4,width:320,errorCorrectionLevel:'M'});
+  const now=Date.now();
+  const expiresAt=new Date(now+10*60000).toISOString();
+  await transaction(async db=>{
+    const {rows:[card]}=await db.query('SELECT id FROM cards WHERE id=$1 FOR UPDATE',[cardId]);
+    if (!card) fail(404,'Tarjeta inexistente');
+    await db.query('DELETE FROM card_recovery_links WHERE card_id=$1 OR expires_at<=$2',[cardId,new Date(now).toISOString()]);
+    await db.query('INSERT INTO card_recovery_links(token_hash,card_id,expires_at) VALUES ($1,$2,$3)',[recoveryHash(token),cardId,expiresAt]);
+  });
+  return {qr,expiresAt};
 }
 
 async function passkit(req,res,url) {
@@ -176,6 +199,15 @@ export default async function handler(req,res) {
       return json(res,200,{processed:await runCampaigns()});
     }
     if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google,demo});
+    if (method==='POST' && path==='/api/recover') {
+      await limit(req,'card-recover',30);
+      const {token}=await body(req);
+      if (typeof token!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) fail(400,'Código de recuperación inválido');
+      const {rows:[link]}=await query('DELETE FROM card_recovery_links WHERE token_hash=$1 AND expires_at>$2 RETURNING card_id',
+        [recoveryHash(token),new Date().toISOString()]);
+      if (!link) fail(410,'El QR venció o ya se usó. Pedí otro en el local.');
+      return json(res,200,{cardId:link.card_id});
+    }
     if (method==='POST' && path==='/api/cards') {
       await limit(req,'register',30);
       const input=await body(req);
@@ -255,6 +287,18 @@ export default async function handler(req,res) {
     }
     if (method==='POST' && path==='/api/movement') return json(res,200,await credit(await body(req),actor.user));
     if (actor.role!=='admin') fail(403,'Acceso reservado a administración');
+    if (method==='POST' && path==='/api/admin/recovery-lookup') {
+      await limit(req,'recovery-lookup:'+actor.user,25);
+      const {digest}=digestDni((await body(req)).dni);
+      const {rows:[card]}=await query('SELECT '+cardFields+' FROM cards WHERE dni_digest=$1',[digest]);
+      if (!card) fail(404,'No encontramos una tarjeta para ese DNI');
+      return json(res,200,publicCard(card));
+    }
+    if (method==='POST' && path==='/api/admin/recovery-qr') {
+      await limit(req,'recovery-qr:'+actor.user,25);
+      const {cardId}=await body(req);
+      return json(res,201,await recoveryCode(cardId));
+    }
     if (method==='GET' && path==='/api/admin/store-poster') {
       const {default:QRCode}=await import('qrcode');
       const url=new URL('/',origin).href;

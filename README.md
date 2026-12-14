@@ -54,3 +54,8 @@ Para activar la automatización, generá un secreto aleatorio de al menos 32 car
 Para una revisión automática más frecuente, con Vercel Pro se puede cambiar la expresión a `*/5 * * * *` en `vercel.json`. Otra opción es usar un programador externo que llame `GET /api/cron/notifications` con `Authorization: Bearer <CRON_SECRET>`. Conservá ese secreto en el programador. El cron procesa lotes y deja lo pendiente para la próxima ejecución o para el procesamiento manual. Los fallos transitorios se reintentan hasta tres intentos. Pausar una campaña detiene las siguientes ejecuciones; el lote ya formado sigue su procesamiento.
 
 Cuando Google Wallet esté configurado, los avisos individuales siguen usando la integración existente. Las campañas masivas de esta versión usan los dispositivos registrados en Apple Wallet.
+
+
+## Recuperar una tarjeta desde Administración
+
+En Clientes, buscá por nombre o código. También podés usar la búsqueda exacta por DNI para confirmar que elegiste la tarjeta correcta. Tocá Generar QR y mostralo al titular: puede escanearlo, abrir su tarjeta en la web y añadirla a Wallet. El QR vence a los 10 minutos, se consume con el botón Recuperar mi tarjeta y se invalida si administración genera otro para la misma tarjeta. La recuperación conserva la tarjeta, los sellos y los premios.
