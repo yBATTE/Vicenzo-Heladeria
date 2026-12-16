@@ -15,6 +15,11 @@ main{width:min(100% - 2rem,980px);margin:clamp(2rem,7vw,5rem) auto;flex:1}.narro
 .milestone strong{line-height:1.16;font-size:.9rem}.milestone span,.milestone small{font-size:.76rem;color:#f8d5b6}
 .milestone.available{background:#ffd7ac;color:#4d1930;border-color:#ffd7ac}.milestone.available span,.milestone.available small{color:#6c3543}
 .wallet-button{background:#291921;color:#fff}
+.wallet-prompt{display:grid;gap:.65rem;text-align:center;border-color:var(--accent)}
+.wallet-prompt h2{margin:0;font-size:clamp(1.65rem,6vw,2rem)}
+.wallet-prompt p{margin:0}
+.wallet-prompt .button{display:flex;align-items:center;justify-content:center}
+main:has(.wallet-prompt){margin-top:1rem}
 
 .vicenzo-card .reward-stamps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));justify-items:center;row-gap:.8rem}
 .vicenzo-card .reward-stamps .stamp{width:clamp(40px,11vw,55px);height:auto;aspect-ratio:1;border-color:#78614b;color:#fff7e9;font-weight:700}

@@ -59,7 +59,8 @@ function join(){
   form('join',async values=>{
     const {dni,name,phone,promos}=values;
     const created=await api('/cards',{dni,name,phone,consent:promos==='yes'});
-    location.replace('/?tarjeta='+created.id);
+    history.replaceState(null,'','/?tarjeta='+encodeURIComponent(created.id));
+    customer(created,true);
   });
 }
 function stampGrid(card){
@@ -72,9 +73,26 @@ function stampGrid(card){
     return `<span role="listitem" aria-label="${e(label)}" class="stamp ${earned?'filled':''} ${reward?'reward-stamp':''}">${labels[level] || ''}</span>`;
   }).join('')}</div>`;
 }
-function customer(card){
+function walletPrompt(card){
+  if(!card.profileComplete) return '';
+  const android=/Android/i.test(navigator.userAgent);
+  const ios=/iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  const apple=settings.apple && !android;
+  const google=settings.google && !ios;
+  if(!apple && !google && !android) return '';
+  const path='/api/card/'+encodeURIComponent(card.id);
+  return `<section class="box wallet-prompt" aria-labelledby="wallet-title">
+    <h2 id="wallet-title" tabindex="-1">Agregá la tarjeta a tu billetera virtual</h2>
+    ${apple?`<a class="button wallet-button" href="${path}/apple">Agregar a Apple Wallet</a>`:''}
+    ${google?`<a class="button wallet-button" href="${path}/google">Agregar a Google Wallet</a>`:''}
+    ${android && !google?'<p>Google Wallet estará disponible próximamente. Mientras tanto, podés usar el QR de abajo en caja.</p>':''}
+  </section>`;
+}
+function customer(card,focusWallet=false){
   localStorage.setItem('heladeria-card',card.id);
   app.innerHTML=`<section class="narrow stack">
+  ${walletPrompt(card)}
   <section class="card vicenzo-card">
     <h1>Club Vicenzo</h1>
     ${card.alias?`<p class="card-holder">${e(card.alias)}</p>`:''}
@@ -85,11 +103,13 @@ function customer(card){
   </section>
   ${!card.profileComplete?`<form class="box" id="profile"><h2>Completá los datos del titular</h2>${identityFields(card.alias)}<button>Guardar datos</button><output id="profile-status" aria-live="polite"></output></form>`:''}
   <div class="box center"><h2>Mostrá este QR en caja</h2><img class="qr" src="/api/card/${card.id}/qr" alt="QR de tu tarjeta"><p class="code">${e(card.code)}</p>
-  <div class="row">${settings.apple?`<a class="button wallet-button" href="/api/card/${card.id}/apple">Añadir a Apple Wallet</a>`:''}
-  ${settings.google?`<a class="button" href="/api/card/${card.id}/google">Añadir a Google Wallet</a>`:''}
-  <button class="secondary" id="refresh">Actualizar saldo</button></div></div>
+  <button class="secondary" id="refresh">Actualizar saldo</button></div>
   <div class="box"><label class="check"><input type="checkbox" id="consent" ${card.consent?'checked':''}> Quiero recibir promos de Vicenzo en Wallet</label><output id="status" aria-live="polite"></output></div></section>`;
-  if(read('profile')) form('profile',async values=>customer(await api('/card/'+card.id+'/profile',values)),'profile-status');
+  if(focusWallet){
+    read('wallet-title')?.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  }
+  if(read('profile')) form('profile',async values=>customer(await api('/card/'+card.id+'/profile',values),true),'profile-status');
   read('refresh').onclick=async()=>{try{customer(await api('/card/'+card.id));}catch(error){show(error.message);}};
   read('consent').onchange=async event=>{
     const input=event.target; input.disabled=true;

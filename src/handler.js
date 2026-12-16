@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { demo, query, transaction } from './db.js';
-import { apple, google, brand, goal, origin } from './config.js';
+import { apple, google, googlePublic, brand, goal, origin } from './config.js';
 import { applePass, googleLink, processJob } from './wallet.js';
 import { listCampaigns, recordAutomaticRun, runCampaigns, saveCampaign, setCampaignPaused } from './campaigns.js';
 import { addCashier, changeStaffPassword, getStaff, listStaff, migrateAdminPassword, passwordMatches, resetStaffPassword, setStaffActive } from './staff.js';
@@ -220,7 +220,7 @@ export default async function handler(req,res) {
       await recordAutomaticRun();
       return json(res,200,{processed});
     }
-    if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google,demo});
+    if (method==='GET' && path==='/api/config') return json(res,200,{brand,goal,rewards,validityDays,minimumCents,apple,google:googlePublic,demo});
     if (method==='POST' && path==='/api/recover') {
       await limit(req,'card-recover',30);
       const {token}=await body(req);
@@ -255,7 +255,7 @@ export default async function handler(req,res) {
         const pass=await applePass(card);
         return res.writeHead(200,{'Content-Disposition':'attachment; filename="fidelidad.pkpass"','Content-Type':'application/vnd.apple.pkpass'}).end(pass);
       }
-      if (method==='GET' && action==='google' && google) {
+      if (method==='GET' && action==='google' && googlePublic) {
         await limit(req,'google-pass',40);
         return res.writeHead(302,{Location:await googleLink(card)}).end();
       }
